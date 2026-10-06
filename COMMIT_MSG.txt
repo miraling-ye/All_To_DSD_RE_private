@@ -7,3 +7,5 @@ Unicorn harnesses and analysis tooling, firmware-derived golden vectors
 logcat evidence, and measurement scripts.
 
 PRIVATE - contains firmware-derived analysis details. Do not publish.
+
+Fix: web drag&drop (invalid input.files assignment killed the drop handler). Server-side DSP untouched, GATE 5 re-verified.

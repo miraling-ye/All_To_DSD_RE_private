@@ -215,7 +215,22 @@ const drop=$('#drop');
 drop.addEventListener('click',()=>$('#file').click());
 ['dragenter','dragover'].forEach(e=>drop.addEventListener(e,ev=>{ev.preventDefault();drop.classList.add('over');}));
 ['dragleave','drop'].forEach(e=>drop.addEventListener(e,ev=>{ev.preventDefault();drop.classList.remove('over');}));
-drop.addEventListener('drop',ev=>{ const f=[...ev.dataTransfer.files].filter(isAudio); if(f.length){ $('#file').files=f; addLocal(f); } });
+drop.addEventListener('drop',ev=>{
+  const all=[...ev.dataTransfer.files];
+  const good=all.filter(isAudio), bad=all.filter(f=>!isAudio(f));
+  /* NOTE: do NOT assign these to $('#file').files -- the IDL attribute only
+     accepts a FileList, and assigning a plain Array throws, which used to
+     kill the whole drop handler before any row was added.  The upload
+     sends j.file directly, the input element is only used for the
+     click-to-select dialog. */
+  if(good.length) addLocal(good);
+  if(bad.length){
+    bad.forEach(f=>jobs.push({name:f.name,size:f.size,st:'err',pct:0,
+                              msg:'不支持的格式（仅 FLAC / WAV）'}));
+    $('#res').classList.remove('hide'); render();
+  }
+  if(all.length) $('#go').disabled=false;
+});
 $('#file').addEventListener('change',e=>addLocal([...e.target.files]));
 function isAudio(f){ return /\.(flac|wav|wave)$/i.test(f.name); }
 
