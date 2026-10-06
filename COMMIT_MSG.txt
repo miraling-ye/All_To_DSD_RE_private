@@ -1,0 +1,9 @@
+All To DSD RE archive (private)
+
+Complete reverse-engineering archive for the FiiO JM21 "All To DSD"
+feature: full methodology document (97 sections), C++ production source,
+Unicorn harnesses and analysis tooling, firmware-derived golden vectors
+(18 cases x 3 layers, byte-exact across firmware/Python/C++), runtime
+logcat evidence, and measurement scripts.
+
+PRIVATE - contains firmware-derived analysis details. Do not publish.

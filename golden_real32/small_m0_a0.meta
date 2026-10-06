@@ -1,0 +1,43 @@
+{
+ "kind": "small",
+ "mode": 0,
+ "arg6": 0,
+ "w3": 32,
+ "w2": 1024,
+ "nframes": 128,
+ "L_first8": [
+  3,
+  -5,
+  3,
+  -5,
+  3,
+  -5,
+  3,
+  -5
+ ],
+ "R_first8": [
+  -7,
+  11,
+  -7,
+  11,
+  -7,
+  11,
+  -7,
+  11
+ ],
+ "packer_hits": 1,
+ "store_hits": 256,
+ "retval": 1024,
+ "err": "Unhandled CPU exception (UC_ERR_EXCEPTION) pc=0x1f000",
+ "n_out": 1024,
+ "sha_input": "15e81afda4b352c7f7f05de45032cf32d85398608b76722188bcdd98a075c0a5",
+ "sha_A": "a5eac93529451d6fe5d0db3aa5e5fdb6845467844ba56473e4586c1cc99c30a3",
+ "sha_B": "0f24c606945cf042fedd29ffe4aaa61a67c84776b3eaec4e8725b39472f66d59",
+ "sha_packed": "4e8746bfa8901394450a2772241fcfd85773b772723fcc5b2f4b443b8a6eb066",
+ "density_A": 0.5,
+ "density_B": 0.5,
+ "bitdens_packed": 0.5,
+ "density_PA": 0.5,
+ "density_PB": 0.5,
+ "packed_head": "96 69 66 99 9a 65 56 a9 65 9a a9 56 99 66 99 66 66 99 96 69 66 99 99 66 99 66 66 99 95 6a a9 56"
+}

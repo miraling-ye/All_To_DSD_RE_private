@@ -1,0 +1,516 @@
+--------- beginning of main
+10-06 20:18:12.406  1878 22001 D MediaSessionService: Sending KeyEvent { action=ACTION_DOWN, keyCode=KEYCODE_MEDIA_PLAY, scanCode=0, metaState=0, flags=0x0, repeatCount=0, eventTime=71639217000000, downTime=71639217000000, deviceId=-1, source=0x101, displayId=-1 } to com.fiio.music/com.fiio.music (userId=0)
+10-06 20:18:12.406  1878 22001 I MediaSessionService: tempAllowlistTargetPkgIfPossible callingPackage:com.android.shell targetPackage:com.fiio.music reason:action=ACTION_DOWN;code=KEYCODE_MEDIA_PLAY [WIU] [FGS]
+10-06 20:18:12.407  1878 22001 D MediaSessionService: Sending KeyEvent { action=ACTION_UP, keyCode=KEYCODE_MEDIA_PLAY, scanCode=0, metaState=0, flags=0x0, repeatCount=0, eventTime=71639217000000, downTime=71639217000000, deviceId=-1, source=0x101, displayId=-1 } to com.fiio.music/com.fiio.music (userId=0)
+10-06 20:18:12.407  1878 22001 I MediaSessionService: tempAllowlistTargetPkgIfPossible callingPackage:com.android.shell targetPackage:com.fiio.music reason:action=ACTION_UP;code=KEYCODE_MEDIA_PLAY [WIU] [FGS]
+10-06 20:18:12.407 21229 21229 I PlayBackManager: onMediaButtonEvent: >>> android.intent.action.MEDIA_BUTTON
+10-06 20:18:12.408 21229 21229 I PlayBackManager: onMediaButtonEvent event action : >>> KeyEvent { action=ACTION_DOWN, keyCode=KEYCODE_MEDIA_PLAY, scanCode=0, metaState=0, flags=0x0, repeatCount=0, eventTime=71639217000000, downTime=71639217000000, deviceId=-1, source=0x101, displayId=-1 }
+10-06 20:18:12.408 21229 21229 I PlayBackManager: onMediaButtonEvent: >>> android.intent.action.MEDIA_BUTTON
+10-06 20:18:12.408 21229 21229 I PlayBackManager: onMediaButtonEvent event action : >>> KeyEvent { action=ACTION_UP, keyCode=KEYCODE_MEDIA_PLAY, scanCode=0, metaState=0, flags=0x0, repeatCount=0, eventTime=71639217000000, downTime=71639217000000, deviceId=-1, source=0x101, displayId=-1 }
+10-06 20:18:12.408 21229 21229 I MediaPlayerService: playOrPause: mSemaphore : true
+10-06 20:18:12.408 21229 21343 I MediaPlayerService: playOrPause: playState : 1 isPlayRouteChange : false isLhdcToAvrcp : false
+10-06 20:18:12.408 21229 21343 I PlayBackManager: FiiOMusic >>> requireAudioFocus , currentAudioFocus : -1
+10-06 20:18:12.409  1878  6845 I MediaFocusControl: requestAudioFocus() from uid/pid 10058/21229 AA=USAGE_MEDIA/CONTENT_TYPE_UNKNOWN clientId=android.media.AudioManager@4e57f9fcom.fiio.music.service.PlayBackManager$AudioFocusCallback@693f8ec callingPack=com.fiio.music req=1 flags=0x2 sdk=35
+10-06 20:18:12.410 21229 21343 I PlayBackManager: requireAudioFocus playingsong : Song{song_name='1k_30dBFS', song_file_path='/storage/emulated/0/Music/ALLTODSD/1k_30dBFS.flac', song_file_name='1k_30dBFS.flac', song_track=0}
+10-06 20:18:12.410 21229 21343 I PlayBackManager: requireAudioFocus result : 1
+10-06 20:18:12.410 21229 21343 E AudioSystem-JNI: android_media_AudioSystem_setCodecParam 100 0 192000 0
+10-06 20:18:12.410 27855 27875 D AudioFlinger: AudioFlinger::setCodecParam 100 0 192000 0 
+10-06 20:18:12.410 27856 27863 D fiiodevice: fiio_adev_set_codec_param, type:100 param1:0 param2:192000 param3:0
+10-06 20:18:12.411 21229 21343 I FiioMediaPlayer: creatAudioTrack setCodecParam Ret : 0
+10-06 20:18:12.411 21229 21343 D AudioTrack: start:set to pcm mode!
+10-06 20:18:12.412 21229 21343 D AudioTrack: start(52): prior state:STATE_FLUSHED lastMode 0 curMode 0
+10-06 20:18:12.412 21229 21343 E AudioTrack: isUseP2DOutput current config P2D
+10-06 20:18:12.412 21229 21343 D AudioTrack: config_audio_params:mSampleRate=192000 mFormat=3 check AudioFlinger sampleRate=192000 format=3 p2d=1
+10-06 20:18:12.412 21229 21343 E AudioTrack: config_audio_params:goto create retrack for p2d and sample rate isn't 176.4K
+10-06 20:18:12.413 27856 27863 D AudioStream: astream_out_set_parameters: 1005: enter: usecase(0: deep-buffer-playback) kvpairs: sampling_rate=192000
+10-06 20:18:12.413 27856 27863 D AudioStream: SetParameters: 2609: enter 
+10-06 20:18:12.413 27856 27863 D AudioStream: SetParameters: 2675: local out
+10-06 20:18:12.413 27856 27863 D fiioprocess: processAudioConfigParams: begin +++++ srcRate 192000 srcFormat 3[436207618] srcCh 2
+10-06 20:18:12.413 27856 27863 D fiioaudio: match_audio_process_mode: current p2d is enable
+10-06 20:18:12.413 27856 27863 D fiioaudio: match_audio_hardware_params: mode PCMTODSD srcRate 192000 srcFormat 3 halFormat 3 srcCh 2 dstRate 88200 dstFormat 436207618 frameSize 8 halRate 88200
+10-06 20:18:12.413 27856 27863 D fiioaudio: start_config_params: mode PCMTODSD tDstFormat 436207618 hwFormat 3 tDstRate 88200 hwRate 192000 tHalRate 88200 tHalFormat 3 lastHalFormat 3 lastRate 192000
+10-06 20:18:12.413 27856 27863 D fiioprocess: processAudioConfigParams: end ----- *halRate 88200 *halFormat 3 *dstRate 88200 *dstFormat 436207618
+10-06 20:18:12.413 27856 27863 D AudioStream: Standby: 2353: Enter
+10-06 20:18:12.413 27856 27863 D fiioaudio: ready_stop_service_action
+10-06 20:18:12.413 27856 27863 D AudioStream: Standby: 2439: Exit ret: 0
+10-06 20:18:12.413 27856 27863 D AudioStream: SetParameters(): sample_rate change (192000 >> 192000), hal rate:88200  hw rate: 88200 ret:6 standby 1
+10-06 20:18:12.413 27856 27863 D AudioStream: astream_out_set_parameters: 1022: Exit ret: 0
+10-06 20:18:12.414 27856 27948 D AudioStream: GetBufferSize: 2976: type 2
+10-06 20:18:12.414 27855 27891 W AudioFlinger: HAL output buffer size is 1764 frames but AudioMixer requires multiples of 16 frames
+10-06 20:18:12.414 27855 27891 I AudioFlinger: HAL output buffer size 1764 frames, normal sink buffer size 2112 frames
+10-06 20:18:12.414 27856 27948 D AudioStream: astream_out_get_parameters: 1039: enter
+10-06 20:18:12.414 27856 27948 D AudioStream: astream_out_get_parameters: 1061: keys: supports_hw_suspend
+10-06 20:18:12.414 27856 27948 D AudioStream: astream_out_get_parameters: 1100: exit: returns - supports_hw_suspend=0
+10-06 20:18:12.414 27855 27891 D AudioFlinger: checkForNewParameter_l want to Format_from_SR_C mSampleRate = 88200 mChannelCount = 2 mFormat = 3
+10-06 20:18:12.414 27856 27948 D AudioStream: GetBufferSize: 2976: type 2
+10-06 20:18:12.417 27856 27948 D AHAL: FM: fm_get_parameters: 232: enter
+10-06 20:18:12.417 27856 27948 D AHAL: FM: fm_get_parameters: 239: exit
+10-06 20:18:12.418 27855 27953 D AudioFlinger: createTrack:updateParams = 1 sample_rate=192000 format=3 modeChange=0
+10-06 20:18:12.418 27856 27948 D AudioStream: astream_out_set_parameters: 1005: enter: usecase(0: deep-buffer-playback) kvpairs: sampling_rate=192000
+10-06 20:18:12.418 27856 27948 D AudioStream: SetParameters: 2609: enter 
+10-06 20:18:12.418 27856 27948 D AudioStream: SetParameters: 2675: local out
+10-06 20:18:12.418 27856 27948 D fiioprocess: processAudioConfigParams: begin +++++ srcRate 192000 srcFormat 3[436207618] srcCh 2
+10-06 20:18:12.418 27856 27948 D fiioaudio: match_audio_process_mode: current p2d is enable
+10-06 20:18:12.418 27856 27948 D fiioaudio: match_audio_hardware_params: mode PCMTODSD srcRate 192000 srcFormat 3 halFormat 3 srcCh 2 dstRate 88200 dstFormat 436207618 frameSize 8 halRate 88200
+10-06 20:18:12.418 27856 27948 D fiioaudio: start_config_params: mode PCMTODSD tDstFormat 436207618 hwFormat 3 tDstRate 88200 hwRate 192000 tHalRate 88200 tHalFormat 3 lastHalFormat 3 lastRate 88200
+10-06 20:18:12.418 27856 27948 D fiioprocess: processAudioConfigParams: end ----- *halRate 88200 *halFormat 3 *dstRate 88200 *dstFormat 436207618
+10-06 20:18:12.418 27856 27948 D AudioStream: Standby: 2353: Enter
+10-06 20:18:12.418 27856 27948 D fiioaudio: ready_stop_service_action
+10-06 20:18:12.418 27856 27948 D AudioStream: Standby: 2439: Exit ret: 0
+10-06 20:18:12.418 27856 27948 D AudioStream: SetParameters(): sample_rate change (88200 >> 192000), hal rate:88200  hw rate: 88200 ret:6 standby 1
+10-06 20:18:12.418 27856 27948 D AudioStream: astream_out_set_parameters: 1022: Exit ret: 0
+10-06 20:18:12.418 27856 27863 D AudioStream: GetBufferSize: 2976: type 2
+10-06 20:18:12.418 27855 27891 W AudioFlinger: HAL output buffer size is 1764 frames but AudioMixer requires multiples of 16 frames
+10-06 20:18:12.419 27855 27891 I AudioFlinger: HAL output buffer size 1764 frames, normal sink buffer size 2112 frames
+10-06 20:18:12.419 27856 27948 D AudioStream: astream_out_get_parameters: 1039: enter
+10-06 20:18:12.419 27856 27948 D AudioStream: astream_out_get_parameters: 1061: keys: supports_hw_suspend
+10-06 20:18:12.419 27856 27948 D AudioStream: astream_out_get_parameters: 1100: exit: returns - supports_hw_suspend=0
+10-06 20:18:12.419 27855 27891 D AudioFlinger: checkForNewParameter_l want to Format_from_SR_C mSampleRate = 88200 mChannelCount = 2 mFormat = 3
+10-06 20:18:12.419 27856 27948 D AudioStream: astream_out_set_parameters: 1005: enter: usecase(0: deep-buffer-playback) kvpairs: format=3
+10-06 20:18:12.420 27856 27948 D AudioStream: SetParameters: 2609: enter 
+10-06 20:18:12.420 27856 27948 D AudioStream: SetParameters(): check format (3), ret:1
+10-06 20:18:12.420 27856 27948 D AudioStream: SetParameters: 2713: local out
+10-06 20:18:12.420 27856 27948 D fiioprocess: processAudioConfigParams: begin +++++ srcRate 88200 srcFormat 3[436207618] srcCh 2
+10-06 20:18:12.420 27856 27948 D fiioaudio: match_audio_process_mode: current p2d is enable
+10-06 20:18:12.420 27856 27948 D fiioaudio: match_audio_hardware_params: mode PCMTODSD srcRate 88200 srcFormat 3 halFormat 3 srcCh 2 dstRate 88200 dstFormat 436207618 frameSize 8 halRate 88200
+10-06 20:18:12.420 27856 27948 D fiioaudio: start_config_params: mode PCMTODSD tDstFormat 436207618 hwFormat 3 tDstRate 88200 hwRate 192000 tHalRate 88200 tHalFormat 3 lastHalFormat 3 lastRate 88200
+10-06 20:18:12.420 27856 27948 D fiioprocess: processAudioConfigParams: end ----- *halRate 88200 *halFormat 3 *dstRate 88200 *dstFormat 436207618
+10-06 20:18:12.420 27856 27948 D AudioStream: SetParameters(): format change (3 >> 3), hal format 3 hw format config 436207618 standby 1
+10-06 20:18:12.420 27856 27948 D AudioStream: Standby: 2353: Enter
+10-06 20:18:12.420 27856 27948 D fiioaudio: ready_stop_service_action
+10-06 20:18:12.420 27856 27948 D AudioStream: Standby: 2439: Exit ret: 0
+10-06 20:18:12.420 27856 27948 D AudioStream: astream_out_set_parameters: 1022: Exit ret: 0
+10-06 20:18:12.420 27856 27863 D AudioStream: GetBufferSize: 2976: type 2
+10-06 20:18:12.420 27855 27891 W AudioFlinger: HAL output buffer size is 1764 frames but AudioMixer requires multiples of 16 frames
+10-06 20:18:12.420 27855 27891 I AudioFlinger: HAL output buffer size 1764 frames, normal sink buffer size 2112 frames
+10-06 20:18:12.420 27856 27948 D AudioStream: astream_out_get_parameters: 1039: enter
+10-06 20:18:12.420 27856 27948 D AudioStream: astream_out_get_parameters: 1061: keys: supports_hw_suspend
+10-06 20:18:12.420 27856 27948 D AudioStream: astream_out_get_parameters: 1100: exit: returns - supports_hw_suspend=0
+10-06 20:18:12.421 27855 27891 D AudioFlinger: checkForNewParameter_l want to Format_from_SR_C mSampleRate = 88200 mChannelCount = 2 mFormat = 3
+10-06 20:18:12.421 27855 27953 D AudioFlinger: createTrack_l(): requested flags (00000008) and output flags (00000008)
+10-06 20:18:12.421 27855 27953 D AudioSystem: calculateMinFrameCount afLatency 109  afFrameCount 2112  afSampleRate 88200  sampleRate 192000  speed 1.000000  minBufCount: 4
+10-06 20:18:12.421 27855 27953 D AudioFlinger: Client defaulted notificationFrames to 9605 for frameCount 19210
+10-06 20:18:12.423 27855 27953 D AF::TrackHandle: OpPlayAudio: track:76 usage:1 not muted
+10-06 20:18:12.424 27856 27948 D AudioStream: astream_out_get_parameters: 1039: enter
+10-06 20:18:12.424 27856 27948 D AudioStream: astream_out_get_parameters: 1061: keys: is_direct_pcm_track
+10-06 20:18:12.424 27856 27948 D AudioStream: astream_out_get_parameters: 1100: exit: returns - is_direct_pcm_track=false
+10-06 20:18:12.427 21229 21343 D AudioTrack: config_audio_params:mSampleRate=192000 mFormat=3 check AudioFlinger sampleRate=192000 format=3 p2d=1 updateParams=1 isOutputDeviceChange=0 isMQA=0
+10-06 20:18:12.428 27855 27873 W AudioFlinger: The package name(android) provided does not correspond to the uid 1041
+10-06 20:18:12.431 27856 27948 I EffectsFactory: EffectCreate() create_effect
+10-06 20:18:12.433 27855 27873 W AudioFlinger: moveEffectChain_l() effect chain for session 0 not on source thread 0xb40000730ef22010
+10-06 20:18:12.433 27855 27873 D APM_AudioPolicyManager: checkAndSetVolume() volumeDb = 0.000000, index = 54, current device = 0x2
+10-06 20:18:12.434 21229 21343 E FiioMediaPlayer: ctrlTimer..2
+10-06 20:18:12.435 21229 21343 W xyz     : startTimer timer_couting=7500
+10-06 20:18:12.435 21229 21343 I FiioMediaPlayer: stayAwake: acquire >>
+10-06 20:18:12.436 27856 27950 D fiioprocess: processAudioInit: begin++++++++: type 0 pid 0 uid 0 current tPid 0 tUid 0 srcRate 88200 srcFormat 3[436207618] srcCh 2
+10-06 20:18:12.436 27856 27950 D fiioaudio: start_service_action:begin +++++ srcRate 88200 srcFormat 3
+10-06 20:18:12.436 27856 27950 D fiioaudio: stop_service_action:begin state 1 thread state 1
+10-06 20:18:12.438 21229 21229 I MediaPlayerService: updatePlayBackState: state : 3
+10-06 20:18:12.438 21229 21229 I MediaPlayerService: updatePlayBackState: current : 23000
+10-06 20:18:12.438 21229 21229 I NavigationActivity: onReceive: BROADCASTRECEVIER_ACTON update : update state navobser:[LocalMusicFragment{5c05d4a} (e7182c78-0646-43a9-a2d2-f99ada58957b id=0x7f090a59 tag=android:switcher:2131298905:0), PlaylistFragment{1423e3} (6444059c-3d5a-45de-9177-64019b71c499 id=0x7f090a59 tag=android:switcher:2131298905:1), LanMainFragment{55f81ef} (4b8bdfdb-001f-4fe6-a244-3eac923d3906 id=0x7f090a59 tag=android:switcher:2131298905:2), SettingMenuFragment{11b54fc} (db2a9564-65a6-484b-94af-fc08e97213ec id=0x7f090a59 tag=android:switcher:2131298905:3)]
+10-06 20:18:12.438 21229 21229 I BaseTabFm: notifyPlayStateFALSE:localmusic_allmusic
+10-06 20:18:12.438 21229 21229 I BaseTabFm: notifyPlayStateFALSE:localmusic_artist
+10-06 20:18:12.438 21229 21229 I BaseTabFm: notifyPlayStateFALSE:localmusic_album
+10-06 20:18:12.438 21229 21229 I BaseTabFm: notifyPlayStateFALSE:localmusic_style
+10-06 20:18:12.438 21229 21229 I BaseTabFm: notifyPlayStateFALSE:localmusic_folder
+10-06 20:18:12.438 21229 21229 I BaseTabFm: notifyPlayStateFALSE:localmusic_year
+10-06 20:18:12.438 21229 21229 I BaseTabFm: notifyPlayStateFALSE:localmusic_sample
+10-06 20:18:12.438 21229 21229 I BaseTabFm: notifyPlayStateFALSE:localmusic_format
+10-06 20:18:12.438 21229 21229 I BaseTabFm: notifyPlayStateFALSE:localmusic_composer
+10-06 20:18:12.438 21229 21229 I BaseTabFm: notifyPlayStateFALSE:playlist_mymlove
+10-06 20:18:12.439 21229 21229 I BaseTabFm: notifyPlayStateFALSE:playlist_playlist
+10-06 20:18:12.439 21229 21229 I BaseTabFm: notifyPlayStateFALSE:playlist_recentplay
+10-06 20:18:12.439 21229 21229 I BaseTabFm: notifyPlayStateFALSE:playlist_oftenplay
+10-06 20:18:12.439 21229 21229 I BaseTabFm: notifyPlayStateFALSE:playlist_recentadd
+10-06 20:18:12.440 21229 21229 I BaseBrowserModel: calculatePos: playingSong : Song{song_name='1k_30dBFS', song_file_path='/storage/emulated/0/Music/ALLTODSD/1k_30dBFS.flac', song_file_name='1k_30dBFS.flac', song_track=0}, state : 0
+10-06 20:18:12.440 27856 27950 D fiioaudio: stop_service_action:end
+10-06 20:18:12.441 27856 27950 D fiioaudio: match_audio_process_mode: current p2d is enable
+10-06 20:18:12.441 27856 27950 D fiioaudio: match_audio_hardware_params: mode PCMTODSD srcRate 88200 srcFormat 3 halFormat 3 srcCh 2 dstRate 88200 dstFormat 436207618 frameSize 8 halRate 88200
+10-06 20:18:12.441 27856 27950 D fiioaudio: start_service_action: convert_size 4096 hwRate 88200 hwFormat 436207618
+10-06 20:18:12.441 27856 27950 D fiioaudio: start_service_action:begin ----- srcRate 88200 srcFormat 3
+10-06 20:18:12.441 27856 27950 D fiioprocess: processAudioInit:end -------------
+10-06 20:18:12.441 27856 27950 D fiioprocess: processAudioEvent:update ui state is_mqa 0 mqa_type 0 mqa_state 0 mqa_orate 0 mqa_bit 0 isDSD 0 d2p 0
+10-06 20:18:12.441 27856 27950 D fiioaudio: update_current_play_info: update ui type:0 state:0 original_rate:88200 current_rate:88200 bit_depth:32
+10-06 20:18:12.442  2111  2111 D MediaDataManager: State updated outside of notification
+10-06 20:18:12.445 27856 28678 D fiioaudio: process_audio_loop:begin
+10-06 20:18:12.447 21229 21229 I BaseAdapter: setCurPlayingPos:5:5true
+10-06 20:18:12.447 21229 21229 I LocateHelper: needDisplayLocateButton: currentPos : 5 minPos : 0 maxPos : 6
+10-06 20:18:12.447 21229 21229 I IAppWidgetProvider: PLAYSTATE:0
+10-06 20:18:12.449  2221  2221 I FiioNotificationService: onPlaybackStateChangedPlaying:PlaybackState {state=3, position=23000, buffered position=0, speed=1.0, updated=71639249, actions=895, custom actions=[], active item id=-1, error=null} title:1k_30dBFS packageName:com.fiio.music
+10-06 20:18:12.449  2221  2221 I FiioNotificationService: onPlaybackStateChangedPlayingother:PlaybackState {state=3, position=23000, buffered position=0, speed=1.0, updated=71639249, actions=895, custom actions=[], active item id=-1, error=null}
+10-06 20:18:12.449  1878 18012 E ActivityManager: Sending non-protected broadcast com.android.systemui.action.FIIO_CHANGED_PLAYBACK_STATE from system 2221:com.fiio.devicevendor/1000 pkg com.fiio.devicevendor
+10-06 20:18:12.449  1878 18012 E ActivityManager: java.lang.Throwable
+10-06 20:18:12.449  1878 18012 E ActivityManager: 	at com.android.server.am.ActivityManagerService.checkBroadcastFromSystem(ActivityManagerService.java:13735)
+10-06 20:18:12.449  1878 18012 E ActivityManager: 	at com.android.server.am.ActivityManagerService.broadcastIntentLocked(ActivityManagerService.java:14457)
+10-06 20:18:12.449  1878 18012 E ActivityManager: 	at com.android.server.am.ActivityManagerService.broadcastIntentLocked(ActivityManagerService.java:13753)
+10-06 20:18:12.449  1878 18012 E ActivityManager: 	at com.android.server.am.ActivityManagerService.broadcastIntentWithFeature(ActivityManagerService.java:14631)
+10-06 20:18:12.449  1878 18012 E ActivityManager: 	at android.app.IActivityManager$Stub.onTransact(IActivityManager.java:2296)
+10-06 20:18:12.449  1878 18012 E ActivityManager: 	at com.android.server.am.ActivityManagerService.onTransact(ActivityManagerService.java:2656)
+10-06 20:18:12.449  1878 18012 E ActivityManager: 	at android.os.Binder.execTransactInternal(Binder.java:1280)
+10-06 20:18:12.449  1878 18012 E ActivityManager: 	at android.os.Binder.execTransact(Binder.java:1244)
+10-06 20:18:12.452  2111  2111 W ConstraintSet: id unknown center_vertical_guideline
+10-06 20:18:12.452  2111  2111 W ConstraintSet: id unknown action_button_guideline
+10-06 20:18:12.452  2111  2111 W ConstraintSet: id unknown icon
+10-06 20:18:12.452  2111  2111 W ConstraintSet: id unknown media_seamless
+10-06 20:18:12.452  2111  2111 W ConstraintSet: id unknown media_action_barrier_start
+10-06 20:18:12.452  2111  2111 W ConstraintSet: id unknown media_action_barrier_end
+10-06 20:18:12.452  2111  2111 W ConstraintSet: id unknown media_action_barrier_top
+10-06 20:18:12.452  2111  2111 W ConstraintSet: id unknown remove_text
+10-06 20:18:12.453  2111  2111 W ConstraintSet: id unknown settings
+10-06 20:18:12.453  2111  2111 W ConstraintSet: id unknown dismiss
+10-06 20:18:12.453  2111  2111 W ConstraintSet: id unknown cancel
+10-06 20:18:12.453 27856 27950 D fiioprocess: processAudioEvent:skip frame 1 outSize 16896
+10-06 20:18:12.453 27856 27950 D AudioStream: AutoPerfLock: 273: (Acquired) perf_lock_handle: 0x29e, count: 1
+10-06 20:18:12.454 27856 27950 D AudioStream: Open: 3086: ## local out config hardware params dst config format=436207618  ##
+10-06 20:18:12.454 27856 27950 D AudioStream: Open: 3087: ## local out config hardware params dst sample rate  =   88200  ##
+10-06 20:18:12.454 27856 27950 D AudioStream: Open: 3088: ## local out config hardware params dst kernel format=      50  ##
+10-06 20:18:12.454 27856 27950 D AudioStream: Open: 3089: ## local out config hardware params src config format=       3  ##
+10-06 20:18:12.454 27856 27950 D AudioStream: Open: 3090: ## local out config hardware params src sample rate  =   88200  ##
+10-06 20:18:12.454 27856 27950 I AudioStream: Open: 3099: Enter: OutPrimary usecase(0: deep-buffer-playback)
+10-06 20:18:12.454 27856 27950 D AudioStream: Open: 3105: no_of_devices 1
+10-06 20:18:12.454 27856 27950 D AudioStream: Open: 3125: streamAttributes_.type 2
+10-06 20:18:12.454 27856 27950 D AudioStream: Open: 3155: check streamAttributes_.type 2
+10-06 20:18:12.454 27856 27950 D AudioStream: Open: 3171: halInputFormat 436207618 halOutputFormat 436207618 palformat 23
+10-06 20:18:12.454 27856 27950 I PAL: ResourceManager: getParameter: 7893: get parameter for HIFI PCM Filter
+10-06 20:18:12.454 27856 27950 D AudioStream: Open: 3231: channels 2 samplerate 88200 format id 23, stream type 2  stream bitwidth 32
+10-06 20:18:12.454 27856 27950 D AudioStream: Open: 3232: msample_rate 0 mchannels 0 mNoOfOutDevices 1
+10-06 20:18:12.454 27856 27950 I PAL: API: pal_stream_open: 160: Enter, stream type:2
+10-06 20:18:12.454 27856 27950 I PAL: API: pal_stream_open: 163: attributes out_media_config sample 88200 width 32
+10-06 20:18:12.454 27856 27950 I PAL: API: pal_stream_open: 166: attributes in_media_config sample 0 width 0
+10-06 20:18:12.454 27856 27950 I PAL: ResourceManager: isStreamSupported: 2347: config suppported
+10-06 20:18:12.454 27856 27950 E PAL: StreamPCM: StreamPCM: 133: Create new Devices with no_of_devices - 1
+10-06 20:18:12.454 27856 27950 I PAL: ResourceManager: getActiveStream_l: 4972: no active streams found for device 3 ret -2
+10-06 20:18:12.454 27856 27950 I PAL: ResourceManager: getActiveStream_l: 4972: no active streams found for device 3 ret -2
+10-06 20:18:12.454 27856 27950 I PAL: Device: setDeviceAttributes: 303: DeviceAttributes for Device Id 3 updated sample 88200 width 32
+10-06 20:18:12.454 27856 27950 I PAL: ResourceManager: allocateFrontEndIds: 5824: allocateFrontEndIds: front end 117
+10-06 20:18:12.454 27856 27950 I PAL: PayloadBuilder: populateStreamKV: 2282: stream type 2
+10-06 20:18:12.454 27856 27950 I PAL: PayloadBuilder: getSelectorValues: 2110: Direction: 1
+10-06 20:18:12.454 27856 27950 I PAL: PayloadBuilder: getSelectorValues: 2126: Instance: 1
+10-06 20:18:12.454 27856 27950 I PAL: PayloadBuilder: findKVs: 2000: key: 0xa1000000 value: 0xa1000001
+10-06 20:18:12.454 27856 27950 I PAL: PayloadBuilder: findKVs: 2000: key: 0xab000000 value: 0x1
+10-06 20:18:12.454 27856 27950 I PAL: PayloadBuilder: populateDeviceKV: 2345: Enter device id:3
+10-06 20:18:12.455 27856 27950 I PAL: PayloadBuilder: findKVs: 2013: key: 0xa2000000 value: 0xa2000001
+10-06 20:18:12.455 27856 27950 I PAL: PayloadBuilder: populateDeviceKV: 2373: Exit device id:3, status 0
+10-06 20:18:12.455 27856 27950 I PAL: PayloadBuilder: populateDevicePPKV: 2426: Rx device id:3
+10-06 20:18:12.455 27856 27950 I PAL: PayloadBuilder: getSelectorValues: 2180: stream type: 2
+10-06 20:18:12.455 27856 27950 I PAL: PayloadBuilder: findKVs: 2000: key: 0xa2000000 value: 0xa2000001
+10-06 20:18:12.455 27856 27950 I PAL: PayloadBuilder: findKVs: 2000: key: 0xac000000 value: 0xac000002
+10-06 20:18:12.455 27856 27950 I PAL: PayloadBuilder: populateDevicePPCkv: 2567: SpeakerProt Status[0], RAS Status[0]
+10-06 20:18:12.455 27856 27950 I AGM: device: device_set_metadata: 691 Setting device metadata for MI2S-LPAIF_VA-RX-PRIMARY
+10-06 20:18:12.455 27856 27950 D AGM: metadata: metadata_print: 79 *************************Metadata*************************
+10-06 20:18:12.455 27856 27950 D AGM: metadata: metadata_print: 80 GKV size:1
+10-06 20:18:12.455 27856 27950 D AGM: metadata: metadata_print: 83 key:0xa2000000, value:0xa2000001 
+10-06 20:18:12.455 27856 27950 D AGM: metadata: metadata_print: 87 
+10-06 20:18:12.455 27856 27950 D AGM: metadata: CKV count:0
+10-06 20:18:12.455 27856 27950 D AGM: metadata: metadata_print: 92 
+10-06 20:18:12.455 27856 27950 D AGM: metadata: metadata_print: 94 Property ID:134217744
+10-06 20:18:12.455 27856 27950 D AGM: metadata: metadata_print: 95 property count:2
+10-06 20:18:12.455 27856 27950 D AGM: metadata: metadata_print: 98 Property Values: 
+10-06 20:18:12.455 27856 27950 D AGM: metadata: metadata_print: 100 0x2 
+10-06 20:18:12.455 27856 27950 D AGM: metadata: metadata_print: 100 0x5 
+10-06 20:18:12.455 27856 27950 D AGM: metadata: metadata_print: 102 
+10-06 20:18:12.455 27856 27950 D AGM: metadata: metadata_print: 103 ****************Metadata Done***************************
+10-06 20:18:12.455 27856 27950 D AGM: metadata: 
+10-06 20:18:12.455 27856 27950 D agm_server_wrapper: Aif id 14 already added to session list of 117
+10-06 20:18:12.455 27856 27950 I AGM: session: session_obj_set_sess_aif_metadata: 1728 Setting metadata for sess aif id 14
+10-06 20:18:12.455 27856 27950 D AGM: metadata: metadata_print: 79 *************************Metadata*************************
+10-06 20:18:12.455 27856 27950 D AGM: metadata: metadata_print: 80 GKV size:2
+10-06 20:18:12.455 27856 27950 D AGM: metadata: metadata_print: 83 key:0xa2000000, value:0xa2000001 
+10-06 20:18:12.455 27856 27950 D AGM: metadata: metadata_print: 83 key:0xac000000, value:0xac000002 
+10-06 20:18:12.455 27856 27950 D AGM: metadata: metadata_print: 87 
+10-06 20:18:12.455 27856 27950 D AGM: metadata: CKV count:1
+10-06 20:18:12.455 27856 27950 D AGM: metadata: metadata_print: 90 key:0xd2000000, value:0x0 
+10-06 20:18:12.455 27856 27950 D AGM: metadata: metadata_print: 92 
+10-06 20:18:12.455 27856 27950 D AGM: metadata: metadata_print: 94 Property ID:134217744
+10-06 20:18:12.455 27856 27950 D AGM: metadata: metadata_print: 95 property count:1
+10-06 20:18:12.455 27856 27950 D AGM: metadata: metadata_print: 98 Property Values: 
+10-06 20:18:12.455 27856 27950 D AGM: metadata: metadata_print: 100 0x3 
+10-06 20:18:12.455 27856 27950 D AGM: metadata: metadata_print: 102 
+10-06 20:18:12.455 27856 27950 D AGM: metadata: metadata_print: 103 ****************Metadata Done***************************
+10-06 20:18:12.455 27856 27950 D AGM: metadata: 
+10-06 20:18:12.455 27856 27950 I AGM: session: session_obj_set_sess_aif_metadata: 1748 Exit
+10-06 20:18:12.455 27856 27950 D agm_server_wrapper: Aif id 14 already added to session list of 117
+10-06 20:18:12.455 27856 27950 I AGM: API: agm_session_aif_connect: 559 connecting aifid:14 with session id=117
+10-06 20:18:12.455 27856 27950 I PAL: Device: open: 373: Enter. deviceCount 0 for device id 3 (PAL_DEVICE_OUT_SPEAKER)
+10-06 20:18:12.455 27856 27950 I PAL: SessionAlsaUtils: setDeviceMediaConfig: 802: MI2S-LPAIF_VA-RX-PRIMARY rate ch fmt data_fmt 88200 2 10 1
+10-06 20:18:12.455 27856 27950 D audio_route: Apply path: speaker
+10-06 20:18:12.456 27856 27950 I PAL: Device: open: 408: Exit. deviceCount 1 for device id 3 (PAL_DEVICE_OUT_SPEAKER), exit status: 0
+10-06 20:18:12.456 27856 27950 I PAL: API: pal_stream_open: 193: sAttr out_media_config sample 88200 width 32
+10-06 20:18:12.456 27856 27950 I PAL: API: pal_stream_open: 195: sAttr in_media_config sample 0 width 0
+10-06 20:18:12.456 27856 27950 I PAL: ResourceManager: GetConcurrencyInfo: 4343: stream type 2 Tx conc 0, Rx conc 1, concurrency allowed
+10-06 20:18:12.456 27856 27950 I PAL: ResourceManager: GetConcurrencyInfo: 4343: stream type 2 Tx conc 0, Rx conc 1, concurrency allowed
+10-06 20:18:12.456 27856 27950 I PAL: ResourceManager: GetConcurrencyInfo: 4343: stream type 2 Tx conc 0, Rx conc 1, concurrency allowed
+10-06 20:18:12.456 27856 27950 I PAL: API: pal_stream_open: 206: Exit. Value of stream_handle 0xb400007109b4cb30K, status 0
+10-06 20:18:12.456 27856 27950 D AudioStream: GetBufferSize: 2976: type 2
+10-06 20:18:12.456 27856 27950 D AudioStream: Open: 3359: fragment_size_ 14112 fragments_ 2
+10-06 20:18:12.456 27856 27950 D AudioStream: Open: 3389: Exit ret: 0
+10-06 20:18:12.456 27856 27950 D AudioStream: ~AutoPerfLock: 283: (release) perf_lock_handle: 0x29e, count: 1
+10-06 20:18:12.456 27856 27950 D AudioStream: ~AutoPerfLock: 287: Releasing perf_lock_handle: 0x29e
+10-06 20:18:12.457 27856 27950 D AudioStream: AutoPerfLock: 273: (Acquired) perf_lock_handle: 0x29f, count: 1
+10-06 20:18:12.457 27856 27950 I PAL: StreamPCM: setVolume: 795: Volume payload mask:3 vol:1.000000
+10-06 20:18:12.457 27856 27950 I PAL: API: pal_stream_start: 269: Enter. Stream handle 0xb400007109b4cb30K
+10-06 20:18:12.457 27856 27950 I PAL: SessionAlsaUtils: setDeviceMediaConfig: 802: MI2S-LPAIF_VA-RX-PRIMARY rate ch fmt data_fmt 88200 2 10 1
+10-06 20:18:12.457 27856 27950 E PAL: ResourceManager: voteSleepMonitor: 1350: ioctl device is not open
+10-06 20:18:12.459 27856 27950 D agm_client_wrapper: agm_session_open called with handle = 2c446d10 , *handle = 0
+10-06 20:18:12.465  2111  2111 W ConstraintSet: id unknown center_vertical_guideline
+10-06 20:18:12.465  2111  2111 W ConstraintSet: id unknown action_button_guideline
+10-06 20:18:12.465  2111  2111 W ConstraintSet: id unknown icon
+10-06 20:18:12.465  2111  2111 W ConstraintSet: id unknown media_seamless
+10-06 20:18:12.465  2111  2111 W ConstraintSet: id unknown media_action_barrier_start
+10-06 20:18:12.465  2111  2111 W ConstraintSet: id unknown media_action_barrier_end
+10-06 20:18:12.465  2111  2111 W ConstraintSet: id unknown media_action_barrier_top
+10-06 20:18:12.465  2111  2111 W ConstraintSet: id unknown remove_text
+10-06 20:18:12.465  2111  2111 W ConstraintSet: id unknown settings
+10-06 20:18:12.465  2111  2111 W ConstraintSet: id unknown dismiss
+10-06 20:18:12.465  2111  2111 W ConstraintSet: id unknown cancel
+10-06 20:18:12.663  2111  2111 W ConstraintSet: id unknown center_vertical_guideline
+10-06 20:18:12.663  2111  2111 W ConstraintSet: id unknown action_button_guideline
+10-06 20:18:12.663  2111  2111 W ConstraintSet: id unknown icon
+10-06 20:18:12.663  2111  2111 W ConstraintSet: id unknown media_seamless
+10-06 20:18:12.663  2111  2111 W ConstraintSet: id unknown media_action_barrier_start
+10-06 20:18:12.663  2111  2111 W ConstraintSet: id unknown media_action_barrier_end
+10-06 20:18:12.663  2111  2111 W ConstraintSet: id unknown media_action_barrier_top
+10-06 20:18:12.663  2111  2111 W ConstraintSet: id unknown remove_text
+10-06 20:18:12.664  2111  2111 W ConstraintSet: id unknown settings
+10-06 20:18:12.664  2111  2111 W ConstraintSet: id unknown dismiss
+10-06 20:18:12.664  2111  2111 W ConstraintSet: id unknown cancel
+10-06 20:18:12.682  2111  2111 W ConstraintSet: id unknown center_vertical_guideline
+10-06 20:18:12.682  2111  2111 W ConstraintSet: id unknown action_button_guideline
+10-06 20:18:12.682  2111  2111 W ConstraintSet: id unknown icon
+10-06 20:18:12.682  2111  2111 W ConstraintSet: id unknown media_seamless
+10-06 20:18:12.682  2111  2111 W ConstraintSet: id unknown media_action_barrier_start
+10-06 20:18:12.682  2111  2111 W ConstraintSet: id unknown media_action_barrier_end
+10-06 20:18:12.682  2111  2111 W ConstraintSet: id unknown media_action_barrier_top
+10-06 20:18:12.682  2111  2111 W ConstraintSet: id unknown remove_text
+10-06 20:18:12.682  2111  2111 W ConstraintSet: id unknown settings
+10-06 20:18:12.682  2111  2111 W ConstraintSet: id unknown dismiss
+10-06 20:18:12.682  2111  2111 W ConstraintSet: id unknown cancel
+10-06 20:18:12.712  2111  2111 W ConstraintSet: id unknown center_vertical_guideline
+10-06 20:18:12.712  2111  2111 W ConstraintSet: id unknown action_button_guideline
+10-06 20:18:12.712  2111  2111 W ConstraintSet: id unknown icon
+10-06 20:18:12.712  2111  2111 W ConstraintSet: id unknown media_seamless
+10-06 20:18:12.712  2111  2111 W ConstraintSet: id unknown media_action_barrier_start
+10-06 20:18:12.712  2111  2111 W ConstraintSet: id unknown media_action_barrier_end
+10-06 20:18:12.712  2111  2111 W ConstraintSet: id unknown media_action_barrier_top
+10-06 20:18:12.712  2111  2111 W ConstraintSet: id unknown remove_text
+10-06 20:18:12.712  2111  2111 W ConstraintSet: id unknown settings
+10-06 20:18:12.712  2111  2111 W ConstraintSet: id unknown dismiss
+10-06 20:18:12.712  2111  2111 W ConstraintSet: id unknown cancel
+10-06 20:18:12.745  2111  2111 W ConstraintSet: id unknown center_vertical_guideline
+10-06 20:18:12.745  2111  2111 W ConstraintSet: id unknown action_button_guideline
+10-06 20:18:12.745  2111  2111 W ConstraintSet: id unknown icon
+10-06 20:18:12.745  2111  2111 W ConstraintSet: id unknown media_seamless
+10-06 20:18:12.745  2111  2111 W ConstraintSet: id unknown media_action_barrier_start
+10-06 20:18:12.746  2111  2111 W ConstraintSet: id unknown media_action_barrier_end
+10-06 20:18:12.746  2111  2111 W ConstraintSet: id unknown media_action_barrier_top
+10-06 20:18:12.746  2111  2111 W ConstraintSet: id unknown remove_text
+10-06 20:18:12.746  2111  2111 W ConstraintSet: id unknown settings
+10-06 20:18:12.746  2111  2111 W ConstraintSet: id unknown dismiss
+10-06 20:18:12.746  2111  2111 W ConstraintSet: id unknown cancel
+10-06 20:18:12.947  2111  2111 D CustomStatusBarView: action is fiio.intent.action.SAMPLE_RATE_CHANGED
+10-06 20:18:12.947  2473  2473 D ledControlService: action = fiio.intent.action.SAMPLE_RATE_CHANGED
+10-06 20:18:12.947  2111  2111 D CustomStatusBarView: action is fiio.intent.action.SAMPLE_RATE_CHANGED
+10-06 20:18:12.947  2473  2473 D led_color_change_for_audio: currentSysMode:0 mCurrentFormat:0 mCurrentFormat:0
+10-06 20:18:13.241 27856 27950 D AGM: graph: graph_open: 535 entry
+10-06 20:18:13.241 27856 27950 D AGM: metadata: metadata_print: 79 *************************Metadata*************************
+10-06 20:18:13.241 27856 27950 D AGM: metadata: metadata_print: 80 GKV size:4
+10-06 20:18:13.241 27856 27950 D AGM: metadata: metadata_print: 83 key:0xa1000000, value:0xa1000001 
+10-06 20:18:13.241 27856 27950 D AGM: metadata: metadata_print: 83 key:0xab000000, value:0x1 
+10-06 20:18:13.241 27856 27950 D AGM: metadata: metadata_print: 83 key:0xa2000000, value:0xa2000001 
+10-06 20:18:13.241 27856 27950 D AGM: metadata: metadata_print: 83 key:0xac000000, value:0xac000002 
+10-06 20:18:13.241 27856 27950 D AGM: metadata: metadata_print: 87 
+10-06 20:18:13.241 27856 27950 D AGM: metadata: CKV count:2
+10-06 20:18:13.241 27856 27950 D AGM: metadata: metadata_print: 90 key:0xa4000000, value:0xf 
+10-06 20:18:13.241 27856 27950 D AGM: metadata: metadata_print: 90 key:0xd2000000, value:0x0 
+10-06 20:18:13.241 27856 27950 D AGM: metadata: metadata_print: 92 
+10-06 20:18:13.241 27856 27950 D AGM: metadata: metadata_print: 94 Property ID:134217744
+10-06 20:18:13.241 27856 27950 D AGM: metadata: metadata_print: 95 property count:4
+10-06 20:18:13.241 27856 27950 D AGM: metadata: metadata_print: 98 Property Values: 
+10-06 20:18:13.241 27856 27950 D AGM: metadata: metadata_print: 100 0x1 
+10-06 20:18:13.241 27856 27950 D AGM: metadata: metadata_print: 100 0x3 
+10-06 20:18:13.241 27856 27950 D AGM: metadata: metadata_print: 100 0x2 
+10-06 20:18:13.241 27856 27950 D AGM: metadata: metadata_print: 100 0x5 
+10-06 20:18:13.241 27856 27950 D AGM: metadata: metadata_print: 102 
+10-06 20:18:13.241 27856 27950 D AGM: metadata: metadata_print: 103 ****************Metadata Done***************************
+10-06 20:18:13.241 27856 27950 D AGM: metadata: 
+10-06 20:18:13.241 27856 27950 E ACDB    : AcdbCmdGetGraphAlias:4153 Error[19]: Graph Alias chunk data does not exist. Is it enabled?.
+10-06 20:18:13.241 27856 27950 E gsl     : gsl_get_graph_alias:2182 acdb get graph alias failed 19, len 255
+10-06 20:18:13.241 27856 27950 D AGM: graph: print_graph_alias: 2076 gsl_get_graph_alias failed: ret = 19
+10-06 20:18:13.241 27856 27950 D AGM: graph: graph_open: 615 miid 4001 mid 7001000 tag c0000002
+10-06 20:18:13.241 27856 27950 D AGM: graph: graph_open: 663 miid 43b1 mid 700100a tag c0000004
+10-06 20:18:13.241 27856 27950 D AGM: graph: graph_open: 615 miid 4019 mid 7001019 tag c0000006
+10-06 20:18:13.241 27856 27950 D AGM: graph: graph_open: 615 miid 4003 mid 7001005 tag c000000e
+10-06 20:18:13.241 27856 27950 D AGM: graph: graph_open: 615 miid 4004 mid 7001003 tag c0000010
+10-06 20:18:13.241 27856 27950 D AGM: graph: graph_open: 615 miid 4163 mid 7001032 tag c0000013
+10-06 20:18:13.241 27856 27950 I GPR:    : __gpr_cmd_register_v2:902 GPR Register: Source Port is 8208 heap_index: 0
+10-06 20:18:13.242 27856 27950 I gsl     : gsl_graph_open_sgids_and_connections:2725 num_sgid= 4
+10-06 20:18:13.242 27856 27950 I gsl     : gsl_graph_open_sgids_and_connections:2726 sg list:
+10-06 20:18:13.242 27856 27950 I gsl     : gsl_graph_open_sgids_and_connections:2728 b0000002
+10-06 20:18:13.242 27856 27950 I gsl     : gsl_graph_open_sgids_and_connections:2728 b0000008
+10-06 20:18:13.242 27856 27950 I gsl     : gsl_graph_open_sgids_and_connections:2728 b000001c
+10-06 20:18:13.242 27856 27950 I gsl     : gsl_graph_open_sgids_and_connections:2728 b0000001
+10-06 20:18:13.242 27856 27950 I gsl     : gsl_print_sg_conn_info:180 num_sg_conn = 3
+10-06 20:18:13.242 27856 27950 I gsl     : gsl_print_sg_conn_info:182 sg b0000008 has 1 children:
+10-06 20:18:13.242 27856 27950 I gsl     : gsl_print_sg_conn_info:185 b0000002, 
+10-06 20:18:13.242 27856 27950 I gsl     : gsl_print_sg_conn_info:182 sg b000001c has 1 children:
+10-06 20:18:13.242 27856 27950 I gsl     : gsl_print_sg_conn_info:185 b0000008, 
+10-06 20:18:13.242 27856 27950 I gsl     : gsl_print_sg_conn_info:182 sg b0000001 has 1 children:
+10-06 20:18:13.242 27856 27950 I gsl     : gsl_print_sg_conn_info:185 b000001c, 
+10-06 20:18:13.242  2111  2658 D SampleRateStatusControler: sampleRate = 88200, format = 1, audioType = 1
+10-06 20:18:13.245   516  1402 I audioadsprpcd: vendor/qcom/proprietary/adsprpc/src/apps_std_imp.c:988: Successfully opened file /vendor/dsp/adsp/CFCM.so.1
+10-06 20:18:13.247   516  1402 I audioadsprpcd: vendor/qcom/proprietary/adsprpc/src/apps_std_imp.c:988: Successfully opened file /vendor/dsp/adsp/SAPlusCmnModule.so.1
+10-06 20:18:13.253 27856 27950 E ACDB    : AcdbCmdGetProcSubgraphCalDataPersist:8416 Error[19]: No calibration found
+10-06 20:18:13.253 27856 27950 E ACDB    : AcdbCmdGetProcSubgraphCalDataPersist:8416 Error[19]: No calibration found
+10-06 20:18:13.253 27856 27950 E ACDB    : AcdbCmdGetProcSubgraphCalDataPersist:8416 Error[19]: No calibration found
+10-06 20:18:13.253 27856 27950 E ACDB    : AcdbCmdGetProcSubgraphCalDataPersist:8416 Error[19]: No calibration found
+10-06 20:18:13.253 27856 27950 D AGM: graph: graph_open: 694 graph_handle 0x47534c
+10-06 20:18:13.253 27856 27950 D AGM: graph: graph_open: 729 exit, ret 0
+10-06 20:18:13.253 27856 27950 D agm_client_wrapper: agm_session_open Received handle = 0x702c446d10 , *handle = b400007119b475d0
+10-06 20:18:13.254 27856 27950 D PLUGIN: pcm: agm_pcm_hw_params: 465 agm_pcm_hw_params: mode: 0
+10-06 20:18:13.254 27856 27950 I PAL: Session: updateCustomPayload: 359: customPayloadSize = 32
+10-06 20:18:13.254 27856 27950 D AGM: graph: graph_set_config: 1089 entry graph_handle 0x47534c
+10-06 20:18:13.254 27856 27950 D AGM: graph: graph_set_config: 1097 exit, graph handle 0x47534c, ret 0
+10-06 20:18:13.254 27856 27950 D AGM: graph: graph_prepare: 790 entry graph_handle 0x47534c
+10-06 20:18:13.254 27856 27950 D AGM: graph_module: configure_pcm_shared_mem_ep: 1605 entry mod tag c0000002 miid 4001 mid 7001000
+10-06 20:18:13.254 27856 27950 D AGM: graph_module: configure_pcm_shared_mem_ep: 1681 exit, ret 0
+10-06 20:18:13.254 27856 27950 D AGM: graph_module: configure_hw_ep_media_config: 665 entry mod tag c0000004 miid 43b1 mid 700100a
+10-06 20:18:13.254 27856 27950 D AGM: graph_module: configure_hw_ep_media_config: 695 rate 88200 bw 32 ch 2, data_fmt 1
+10-06 20:18:13.254 27856 27950 D AGM: graph_module: configure_hw_ep_media_config: 705 exit, ret 0
+10-06 20:18:13.254 27856 27950 E AGM: graph_module: configure_i2s_ep: 315 entry mod tag c0000004 miid 43b1 mid 700100a
+10-06 20:18:13.254 27856 27950 E AGM: graph_module: configure_i2s_ep: 366 hdr mid 43b1 pid 8001019 er_cd 0 param_sz 12
+10-06 20:18:13.254 27856 27950 E AGM: graph_module: configure_i2s_ep: 373 i2s intf cfg lpaif 3 indx 0 sd_ln_idx 1 ws_src 0
+10-06 20:18:13.255 27856 27950 D AGM: graph_module: configure_i2s_ep: 386 exit, ret 0
+10-06 20:18:13.255 27856 27950 D AGM: graph_module: configure_output_media_format: 791 entry mod tag c000000e miid 4003 mid 7001005
+10-06 20:18:13.255 27856 27950 D AGM: graph_module: configure_output_media_format: 922 exit, ret 0
+10-06 20:18:13.255 27856 27950 D AGM: graph_module: configure_output_media_format: 791 entry mod tag c0000010 miid 4004 mid 7001003
+10-06 20:18:13.255 27856 27950 D AGM: graph_module: configure_output_media_format: 922 exit, ret 0
+10-06 20:18:13.255 27856 27950 D AGM: graph_module: configure_spr: 1805 SPR module IID 4163
+10-06 20:18:13.255 27856 27950 D AGM: graph_module: configure_spr: 1828 HW EP module IID 43b1
+10-06 20:18:13.255 27856 27950 D AGM: graph: configure_buffer_params: 194 Enter
+10-06 20:18:13.255 27856 27950 D AGM: graph: configure_buffer_params: 257 Playback sess buf_sz 14112 num_bufs 2
+10-06 20:18:13.255 27856 27950 E AGM: graph: configure_buffer_params: 290 Unsupported buffer mode : 0, Default to Blocking
+10-06 20:18:13.256 27856 27950 D AGM: graph: configure_buffer_params: 310 exit, ret 0
+10-06 20:18:13.259 27856 27950 D AGM: graph: graph_prepare: 868 exit, ret 0
+10-06 20:18:13.259 27856 27950 D AGM: graph: graph_start: 882 entry graph_handle 0x47534c
+10-06 20:18:13.266 27856 27950 D AGM: graph: graph_start: 894 exit, ret 0
+10-06 20:18:13.268 27856 27950 I gsl     : gsl_graph_send_persist_cal:863 Skipping persist cal for SG_ID -1342177278: already started
+10-06 20:18:13.268 27856 27950 I gsl     : gsl_graph_send_persist_cal:863 Skipping persist cal for SG_ID -1342177272: already started
+10-06 20:18:13.268 27856 27950 I gsl     : gsl_graph_send_persist_cal:863 Skipping persist cal for SG_ID -1342177252: already started
+10-06 20:18:13.268 27856 27950 I gsl     : gsl_graph_send_persist_cal:863 Skipping persist cal for SG_ID -1342177279: already started
+10-06 20:18:13.268 27856 27950 I PAL: API: pal_stream_start: 300: Exit. status 0
+10-06 20:18:13.268 27856 27950 I AudioStream: configurePalOutputStream: 3638: notify GEF client of device config
+10-06 20:18:13.268 27856 27950 D generic_effect_ar: gef_device_config_cb: stream type=8 sample_rate=88200 device=2
+10-06 20:18:13.268 27856 27950 D AudioStream: ~AutoPerfLock: 283: (release) perf_lock_handle: 0x29f, count: 1
+10-06 20:18:13.268 27856 27950 D AudioStream: ~AutoPerfLock: 287: Releasing perf_lock_handle: 0x29f
+10-06 20:18:13.269 27855 27891 W AudioFlinger: write blocked for 832 msecs, 4 delayed writes, thread 29
+10-06 20:18:13.270 27856 27949 I gsl     : gsl_graph_send_persist_cal:863 Skipping persist cal for SG_ID -1342177278: already started
+10-06 20:18:13.270 27856 27949 I gsl     : gsl_graph_send_persist_cal:863 Skipping persist cal for SG_ID -1342177272: already started
+10-06 20:18:13.270 27856 27949 I gsl     : gsl_graph_send_persist_cal:863 Skipping persist cal for SG_ID -1342177252: already started
+10-06 20:18:13.270 27856 27949 I gsl     : gsl_graph_send_persist_cal:863 Skipping persist cal for SG_ID -1342177279: already started
+10-06 20:18:13.271 27856 27950 D AudioStream: SetVolume: 2738: Enter: left 1.000000, right 1.000000 for usecase(0: deep-buffer-playback)
+10-06 20:18:13.271 27856 27950 I PAL: StreamPCM: setVolume: 795: Volume payload mask:3 vol:1.000000
+10-06 20:18:13.272 27856 27950 E ACDB    : AcdbComputeDeltaCKV:5762 Error[19]: No calibration data can be found. There is no difference between CKV[new] and CKV[old].
+10-06 20:18:13.272 27856 27950 E ACDB    : AcdbCmdGetSubgraphCalDataNonPersist:5964 Error[19]: Failed to get the delta CKV
+10-06 20:18:13.272 27856 27950 I gsl     : gsl_graph_send_persist_cal:863 Skipping persist cal for SG_ID -1342177278: already started
+10-06 20:18:13.272 27856 27950 I gsl     : gsl_graph_send_persist_cal:863 Skipping persist cal for SG_ID -1342177272: already started
+10-06 20:18:13.272 27856 27950 I gsl     : gsl_graph_send_persist_cal:863 Skipping persist cal for SG_ID -1342177252: already started
+10-06 20:18:13.272 27856 27950 I gsl     : gsl_graph_send_persist_cal:863 Skipping persist cal for SG_ID -1342177279: already started
+10-06 20:18:13.272 27856 27950 D AudioStream: SetVolume: 2783: Exit ret: 0
+10-06 20:18:13.272 27856 27950 D fiioprocess: processAudioEvent:fill zero data outSize 16896
+10-06 20:18:13.304 27855 27891 D AudioFlinger: mixer(0xb40000730efe2030) throttle end: throttle time(11)
+10-06 20:18:13.744  2473  2473 D ledControlService: action = fiio.intent.action.SAMPLE_RATE_CHANGED
+10-06 20:18:13.745  2473  2473 D led_color_change_for_audio: currentSysMode:0 mCurrentFormat:1 mCurrentFormat:1
+10-06 20:18:13.746  2111  2111 D CustomStatusBarView: action is fiio.intent.action.SAMPLE_RATE_CHANGED
+10-06 20:18:13.748  2111  2111 D CustomStatusBarView: action is fiio.intent.action.SAMPLE_RATE_CHANGED
+10-06 20:18:18.877  1878 27850 D ConnectivityService: Data stall detected with methods: 2
+10-06 20:18:18.877  2216  3412 D NetworkMonitor/106: isDataStall: result=2, tcp packets received=0, latest tcp fail rate=102, consecutive dns timeout count=0
+10-06 20:18:18.877  2216  3412 D NetworkMonitor/106: Suspecting data stall, reevaluate
+10-06 20:18:18.879  2216 28682 D TrafficStats: tagSocket(68) with statsTag=0xffffff81, statsUid=-1
+10-06 20:18:18.879  2216 28683 D TrafficStats: tagSocket(5) with statsTag=0xffffff81, statsUid=-1
+10-06 20:18:18.879  2216 28681 D TrafficStats: tagSocket(95) with statsTag=0xffffff81, statsUid=-1
+10-06 20:18:18.879  2216 28684 D TrafficStats: tagSocket(96) with statsTag=0xffffff81, statsUid=-1
+10-06 20:18:18.880  2216 28685 D TrafficStats: tagSocket(99) with statsTag=0xffffff81, statsUid=-1
+10-06 20:18:18.881  2216 28681 D TrafficStats: tagSocket(68) with statsTag=0xffffff81, statsUid=-1
+10-06 20:18:18.881  2216 28682 D TrafficStats: tagSocket(95) with statsTag=0xffffff81, statsUid=-1
+10-06 20:18:18.881  2216 28684 D TrafficStats: tagSocket(100) with statsTag=0xffffff81, statsUid=-1
+10-06 20:18:18.881  2216 28683 D TrafficStats: tagSocket(103) with statsTag=0xffffff81, statsUid=-1
+10-06 20:18:18.881  2216 28685 D TrafficStats: tagSocket(99) with statsTag=0xffffff81, statsUid=-1
+10-06 20:18:18.887  2216  2216 D TrafficStats: tagSocket(68) with statsTag=0xffffffff, statsUid=-1
+10-06 20:18:18.888  2216  2216 D TrafficStats: tagSocket(68) with statsTag=0xffffffff, statsUid=-1
+10-06 20:18:18.890  2216 28684 D NetworkMonitor/106: PROBE_DNS connect.rom.miui.com 10ms OK 220.181.104.183,202.69.4.32
+10-06 20:18:18.890  2216  2216 D TrafficStats: tagSocket(68) with statsTag=0xffffffff, statsUid=-1
+10-06 20:18:18.891  2216  2216 D TrafficStats: tagSocket(68) with statsTag=0xffffffff, statsUid=-1
+10-06 20:18:18.891  2216  2216 D TrafficStats: tagSocket(68) with statsTag=0xffffffff, statsUid=-1
+10-06 20:18:18.892  2216  2216 D TrafficStats: tagSocket(68) with statsTag=0xffffffff, statsUid=-1
+10-06 20:18:18.892  2216 28684 D TrafficStats: tagSocket(100) with statsTag=0xffffff81, statsUid=-1
+10-06 20:18:18.893  2216  2216 D TrafficStats: tagSocket(96) with statsTag=0xffffffff, statsUid=-1
+10-06 20:18:18.894  2216  2216 D TrafficStats: tagSocket(68) with statsTag=0xffffffff, statsUid=-1
+10-06 20:18:18.894  2216  2216 D TrafficStats: tagSocket(68) with statsTag=0xffffffff, statsUid=-1
+10-06 20:18:18.895  2216  2216 D TrafficStats: tagSocket(68) with statsTag=0xffffffff, statsUid=-1
+10-06 20:18:18.896  2216  2216 D TrafficStats: tagSocket(68) with statsTag=0xffffffff, statsUid=-1
+10-06 20:18:18.896  2216  2216 D TrafficStats: tagSocket(68) with statsTag=0xffffffff, statsUid=-1
+10-06 20:18:18.897  2216  2216 D TrafficStats: tagSocket(68) with statsTag=0xffffffff, statsUid=-1
+10-06 20:18:18.898  2216  2216 D TrafficStats: tagSocket(68) with statsTag=0xffffffff, statsUid=-1
+10-06 20:18:18.899  2216  2216 D TrafficStats: tagSocket(68) with statsTag=0xffffffff, statsUid=-1
+10-06 20:18:18.900  2216  2216 D TrafficStats: tagSocket(68) with statsTag=0xffffffff, statsUid=-1
+10-06 20:18:18.901  2216 28683 D NetworkMonitor/106: PROBE_DNS wifi.vivo.com.cn 21ms OK 240e:cd:ff00:108:3::1e,240e:cd:ff00:108:3::1d,240e:960:200:a:3::b,240e:960:c00:d:3::b,240e:960:c00:d:3::a,240e:960:200:a:3::a,106.227.101.13,106.227.101.19,117.21.231.96,117.40.89.51,106.227.101.20,106.227.101.18,106.227.101.17,117.21.231.97
+10-06 20:18:18.901  2216  2216 D TrafficStats: tagSocket(68) with statsTag=0xffffffff, statsUid=-1
+10-06 20:18:18.901  2216  2216 D TrafficStats: tagSocket(95) with statsTag=0xffffffff, statsUid=-1
+10-06 20:18:18.903  2216 28681 D NetworkMonitor/106: PROBE_DNS connect.rom.miui.com 23ms OK 220.181.104.183,202.69.4.32
+10-06 20:18:18.904  2216 28681 D TrafficStats: tagSocket(95) with statsTag=0xffffff81, statsUid=-1
+10-06 20:18:18.904  2216 28683 D TrafficStats: tagSocket(101) with statsTag=0xffffff81, statsUid=-1
+10-06 20:18:18.908  2216  2216 D TrafficStats: tagSocket(5) with statsTag=0xffffffff, statsUid=-1
+10-06 20:18:18.908  2216  2216 D TrafficStats: tagSocket(5) with statsTag=0xffffffff, statsUid=-1
+10-06 20:18:18.909  2216  2216 D TrafficStats: tagSocket(5) with statsTag=0xffffffff, statsUid=-1
+10-06 20:18:18.909  2216  2216 D TrafficStats: tagSocket(5) with statsTag=0xffffffff, statsUid=-1
+10-06 20:18:18.910  2216  2216 D TrafficStats: tagSocket(5) with statsTag=0xffffffff, statsUid=-1
+10-06 20:18:18.910  2216  2216 D TrafficStats: tagSocket(5) with statsTag=0xffffffff, statsUid=-1
+10-06 20:18:18.911  2216  2216 D TrafficStats: tagSocket(5) with statsTag=0xffffffff, statsUid=-1
+10-06 20:18:18.912  2216  2216 D TrafficStats: tagSocket(5) with statsTag=0xffffffff, statsUid=-1
+10-06 20:18:18.913  2216  2216 D TrafficStats: tagSocket(5) with statsTag=0xffffffff, statsUid=-1
+10-06 20:18:18.914  2216  2216 D TrafficStats: tagSocket(5) with statsTag=0xffffffff, statsUid=-1
+10-06 20:18:18.915  2216  2216 D TrafficStats: tagSocket(5) with statsTag=0xffffffff, statsUid=-1
+10-06 20:18:18.915  2216  2216 D TrafficStats: tagSocket(5) with statsTag=0xffffffff, statsUid=-1
+10-06 20:18:18.916  2216 28682 D NetworkMonitor/106: PROBE_DNS connectivitycheck.platform.hicloud.com 37ms OK 240e:cf:8800:36::35,240e:cf:8800:36::33,240e:960:c00:1::24,240e:960:200:4::22,240e:960:200:4::23,240e:960:c00:1::28,117.41.246.37,202.101.195.36,106.227.30.37,117.41.246.41,106.227.30.40,202.101.195.34
+10-06 20:18:18.917  2216  2216 D TrafficStats: tagSocket(5) with statsTag=0xffffffff, statsUid=-1
+10-06 20:18:18.917  2216  2216 D TrafficStats: tagSocket(5) with statsTag=0xffffffff, statsUid=-1
+10-06 20:18:18.918  2216  2216 D TrafficStats: tagSocket(5) with statsTag=0xffffffff, statsUid=-1
+10-06 20:18:18.919  2216  2216 D TrafficStats: tagSocket(5) with statsTag=0xffffffff, statsUid=-1
+10-06 20:18:18.919  2216  2216 D TrafficStats: tagSocket(5) with statsTag=0xffffffff, statsUid=-1
+10-06 20:18:18.920  2216 28682 D TrafficStats: tagSocket(5) with statsTag=0xffffff81, statsUid=-1
+10-06 20:18:18.920  2216  2216 D TrafficStats: tagSocket(68) with statsTag=0xffffffff, statsUid=-1
+10-06 20:18:18.921  2216  2216 D TrafficStats: tagSocket(68) with statsTag=0xffffffff, statsUid=-1
+10-06 20:18:18.922  2216  2216 D TrafficStats: tagSocket(68) with statsTag=0xffffffff, statsUid=-1
+10-06 20:18:18.923  2216  2216 D TrafficStats: tagSocket(68) with statsTag=0xffffffff, statsUid=-1
+10-06 20:18:18.924  2216  2216 D TrafficStats: tagSocket(68) with statsTag=0xffffffff, statsUid=-1
+10-06 20:18:18.925  2216  2216 D TrafficStats: tagSocket(68) with statsTag=0xffffffff, statsUid=-1
+10-06 20:18:18.926  2216  2216 D TrafficStats: tagSocket(68) with statsTag=0xffffffff, statsUid=-1
+10-06 20:18:18.927  2216 28685 D NetworkMonitor/106: PROBE_DNS connectivitycheck.platform.hicloud.com 46ms OK 240e:cf:8800:36::35,240e:cf:8800:36::33,240e:960:c00:1::24,240e:960:200:4::22,240e:960:200:4::23,240e:960:c00:1::28,117.41.246.37,202.101.195.36,106.227.30.37,117.41.246.41,106.227.30.40,202.101.195.34
+10-06 20:18:18.927  2216 28685 D TrafficStats: tagSocket(68) with statsTag=0xffffff81, statsUid=-1
+10-06 20:18:18.937  2216 28683 D NetworkMonitor/106: PROBE_HTTP http://wifi.vivo.com.cn/generate_204 time=36ms ret=204 request={Connection=[close], User-Agent=[Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/60.0.3112.32 Safari/537.36]} headers={null=[HTTP/1.1 204 No Content], Connection=[close], Date=[Tue, 06 Oct 2026 12:18:19 GMT], EagleId=[6ae3652217912890992045290e], Server=[Tengine], Timing-Allow-Origin=[*], Via=[cache14.cn6540[,0]], X-Android-Received-Millis=[1791289098937], X-Android-Response-Source=[NETWORK 204], X-Android-Selected-Protocol=[http/1.1], X-Android-Sent-Millis=[1791289098920]}
+10-06 20:18:18.938  2216 28683 D TrafficStats: tagSocket(96) with statsTag=0xffffff81, statsUid=-1
+10-06 20:18:18.940  2216 28683 D TrafficStats: tagSocket(96) with statsTag=0xffffff81, statsUid=-1
+10-06 20:18:18.945  2216  2216 D TrafficStats: tagSocket(96) with statsTag=0xffffffff, statsUid=-1
+10-06 20:18:18.946  2216  2216 D TrafficStats: tagSocket(96) with statsTag=0xffffffff, statsUid=-1
+10-06 20:18:18.947  2216  2216 D TrafficStats: tagSocket(96) with statsTag=0xffffffff, statsUid=-1
+10-06 20:18:18.948  2216  2216 D TrafficStats: tagSocket(96) with statsTag=0xffffffff, statsUid=-1
+10-06 20:18:18.949  2216  2216 D TrafficStats: tagSocket(96) with statsTag=0xffffffff, statsUid=-1
+10-06 20:18:18.949  2216  2216 D TrafficStats: tagSocket(96) with statsTag=0xffffffff, statsUid=-1
+10-06 20:18:18.950  2216  2216 D TrafficStats: tagSocket(96) with statsTag=0xffffffff, statsUid=-1
+10-06 20:18:18.951  2216  2216 D TrafficStats: tagSocket(96) with statsTag=0xffffffff, statsUid=-1
+10-06 20:18:18.952  2216  2216 D TrafficStats: tagSocket(96) with statsTag=0xffffffff, statsUid=-1
+10-06 20:18:18.953  2216 28682 D NetworkMonitor/106: PROBE_HTTP http://connectivitycheck.platform.hicloud.com/generate_204 time=35ms ret=204 request={Connection=[close], User-Agent=[Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/60.0.3112.32 Safari/537.36]} headers={null=[HTTP/1.1 204 No Content], Connection=[close], Date=[Tue, 06 Oct 2026 12:18:19 GMT], Server=[openresty], via=[CHN-JXnanchang-CT8-CACHE55[0]], X-Android-Received-Millis=[1791289098952], X-Android-Response-Source=[NETWORK 204], X-Android-Selected-Protocol=[http/1.1], X-Android-Sent-Millis=[1791289098937], X-Hwcloud-ReqId=[78d9ec691ce7de5d130206f83021e4f1]}
+10-06 20:18:18.953  2216  2216 D TrafficStats: tagSocket(5) with statsTag=0xffffffff, statsUid=-1
+10-06 20:18:18.954  2216  2216 D TrafficStats: tagSocket(5) with statsTag=0xffffffff, statsUid=-1
+10-06 20:18:18.955  2216  2216 D TrafficStats: tagSocket(5) with statsTag=0xffffffff, statsUid=-1
+10-06 20:18:18.956  2216  2216 D TrafficStats: tagSocket(5) with statsTag=0xffffffff, statsUid=-1
+10-06 20:18:18.956  2216  2216 D TrafficStats: tagSocket(5) with statsTag=0xffffffff, statsUid=-1
+10-06 20:18:18.958  2216 28683 D NetworkMonitor/106: PROBE_DNS wifi.vivo.com.cn 19ms OK 240e:cd:ff00:108:3::1e,240e:cd:ff00:108:3::1d,240e:960:200:a:3::b,240e:960:c00:d:3::b,240e:960:c00:d:3::a,240e:960:200:a:3::a,106.227.101.13,106.227.101.19,117.21.231.96,117.40.89.51,106.227.101.20,106.227.101.18,106.227.101.17,117.21.231.97
+10-06 20:18:18.959  2216 28683 D TrafficStats: tagSocket(5) with statsTag=0xffffff81, statsUid=-1
+10-06 20:18:18.988  2216 28681 D NetworkMonitor/106: PROBE_HTTP http://connect.rom.miui.com/generate_204 time=85ms ret=204 request={Connection=[close], User-Agent=[Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/60.0.3112.32 Safari/537.36]} headers={null=[HTTP/1.1 204 No Content], Connection=[close], Date=[Tue, 06 Oct 2026 12:18:19 GMT], Server=[MiFE/3.5.10], X-Android-Received-Millis=[1791289098987], X-Android-Response-Source=[NETWORK 204], X-Android-Selected-Protocol=[http/1.1], X-Android-Sent-Millis=[1791289098951]}
+10-06 20:18:19.027  2216 28685 D NetworkMonitor/106: PROBE_HTTPS https://connectivitycheck.platform.hicloud.com/generate_204 time=100ms ret=204 request={Connection=[close], User-Agent=[Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/60.0.3112.32 Safari/537.36]} headers={null=[HTTP/1.1 204 No Content], Connection=[close], Date=[Tue, 06 Oct 2026 12:18:19 GMT], Server=[openresty], via=[CHN-JXnanchang-CT11-CACHE25[0]], X-Android-Received-Millis=[1791289099026], X-Android-Response-Source=[NETWORK 204], X-Android-Selected-Protocol=[http/1.1], X-Android-Sent-Millis=[1791289098978], X-Hwcloud-ReqId=[4cee53df643d3d035e7a667810a7bc21]}
+10-06 20:18:19.028  2216 28680 D NetworkMonitor/106: isCaptivePortal: isSuccessful()=true isPortal()=false RedirectUrl=null isPartialConnectivity()=false Time=150ms
+10-06 20:18:19.030  1878  2029 D ConnectivityService: [106 WIFI] validation passed
+10-06 20:18:19.042  2216 28684 D NetworkMonitor/106: PROBE_HTTPS https://connect.rom.miui.com/generate_204 time=152ms ret=204 request={Connection=[close], User-Agent=[Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/60.0.3112.32 Safari/537.36]} headers={null=[HTTP/1.1 204 No Content], Connection=[close], Date=[Tue, 06 Oct 2026 12:18:19 GMT], Server=[MiFE/3.5.10], X-Android-Received-Millis=[1791289099042], X-Android-Response-Source=[NETWORK 204], X-Android-Selected-Protocol=[http/1.1], X-Android-Sent-Millis=[1791289098961]}
+10-06 20:18:19.062  2216 28683 D NetworkMonitor/106: PROBE_HTTPS https://wifi.vivo.com.cn/generate_204 time=104ms ret=204 request={Connection=[close], User-Agent=[Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/60.0.3112.32 Safari/537.36]} headers={null=[HTTP/1.1 204 No Content], Connection=[close], Date=[Tue, 06 Oct 2026 12:18:19 GMT], EagleId=[7528590a17912890993054870e], Server=[Tengine], Timing-Allow-Origin=[*], Via=[ens-cache5.cn8983[,0]], X-Android-Received-Millis=[1791289099062], X-Android-Response-Source=[NETWORK 204], X-Android-Selected-Protocol=[http/1.1], X-Android-Sent-Millis=[1791289099012]}
+10-06 20:18:20.413 14947 28297 D TrafficStats: tagSocket(77) with statsTag=0x8003, statsUid=-1

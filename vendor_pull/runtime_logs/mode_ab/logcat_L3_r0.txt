@@ -1,0 +1,20 @@
+10-06 21:29:30.579 D/fiioaudio(27856): match_audio_hardware_params: mode PCMTODSD srcRate 705600 srcFormat 3 halFormat 3 srcCh 2 dstRate 705600 dstFormat 436207618 frameSize 8 halRate 705600
+10-06 21:29:30.579 D/fiioaudio(27856): start_service_action: convert_size 4096 hwRate 705600 hwFormat 436207618
+10-06 21:29:30.701 D/fiioaudio(27856): match_audio_process_mode: current p2d is enable
+10-06 21:29:30.701 D/fiioaudio(27856): match_audio_hardware_params: mode PCMTODSD srcRate 705600 srcFormat 3 halFormat 3 srcCh 2 dstRate 705600 dstFormat 436207618 frameSize 8 halRate 705600
+10-06 21:29:30.702 D/fiioaudio(27856): start_service_action: convert_size 4096 hwRate 705600 hwFormat 436207618
+10-06 21:29:30.819 D/fiioaudio(27856): match_audio_process_mode: current p2d is enable
+10-06 21:29:30.819 D/fiioaudio(27856): match_audio_hardware_params: mode PCMTODSD srcRate 705600 srcFormat 3 halFormat 3 srcCh 2 dstRate 705600 dstFormat 436207618 frameSize 8 halRate 705600
+10-06 21:29:30.819 D/fiioaudio(27856): start_service_action: convert_size 4096 hwRate 705600 hwFormat 436207618
+10-06 21:29:30.935 D/fiioaudio(27856): match_audio_process_mode: current p2d is enable
+10-06 21:29:30.935 D/fiioaudio(27856): match_audio_hardware_params: mode PCMTODSD srcRate 705600 srcFormat 3 halFormat 3 srcCh 2 dstRate 705600 dstFormat 436207618 frameSize 8 halRate 705600
+10-06 21:29:30.936 D/fiioaudio(27856): start_service_action: convert_size 4096 hwRate 705600 hwFormat 436207618
+10-06 21:29:31.052 D/fiioaudio(27856): match_audio_process_mode: current p2d is enable
+10-06 21:29:31.052 D/fiioaudio(27856): match_audio_hardware_params: mode PCMTODSD srcRate 705600 srcFormat 3 halFormat 3 srcCh 2 dstRate 705600 dstFormat 436207618 frameSize 8 halRate 705600
+10-06 21:29:31.052 D/fiioaudio(27856): start_service_action: convert_size 4096 hwRate 705600 hwFormat 436207618
+10-06 21:29:31.168 D/fiioaudio(27856): match_audio_process_mode: current p2d is enable
+10-06 21:29:31.168 D/fiioaudio(27856): match_audio_hardware_params: mode PCMTODSD srcRate 705600 srcFormat 3 halFormat 3 srcCh 2 dstRate 705600 dstFormat 436207618 frameSize 8 halRate 705600
+10-06 21:29:31.168 D/fiioaudio(27856): start_service_action: convert_size 4096 hwRate 705600 hwFormat 436207618
+10-06 21:29:31.282 D/fiioaudio(27856): match_audio_process_mode: current p2d is enable
+10-06 21:29:31.282 D/fiioaudio(27856): match_audio_hardware_params: mode PCMTODSD srcRate 705600 srcFormat 3 halFormat 3 srcCh 2 dstRate 705600 dstFormat 436207618 frameSize 8 halRate 705600
+10-06 21:29:31.282 D/fiioaudio(27856): start_service_action: convert_size 4096 hwRate 705600 hwFormat 436207618

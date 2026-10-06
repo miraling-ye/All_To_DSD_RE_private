@@ -1,0 +1,600 @@
+--------- beginning of main
+10-06 20:18:27.639  1878  2068 D MediaSessionService: Sending KeyEvent { action=ACTION_DOWN, keyCode=KEYCODE_MEDIA_PLAY, scanCode=0, metaState=0, flags=0x0, repeatCount=0, eventTime=71654450000000, downTime=71654450000000, deviceId=-1, source=0x101, displayId=-1 } to com.fiio.music/com.fiio.music (userId=0)
+10-06 20:18:27.639  1878  2068 I MediaSessionService: tempAllowlistTargetPkgIfPossible callingPackage:com.android.shell targetPackage:com.fiio.music reason:action=ACTION_DOWN;code=KEYCODE_MEDIA_PLAY [WIU] [FGS]
+10-06 20:18:27.640  1878  2068 D MediaSessionService: Sending KeyEvent { action=ACTION_UP, keyCode=KEYCODE_MEDIA_PLAY, scanCode=0, metaState=0, flags=0x0, repeatCount=0, eventTime=71654450000000, downTime=71654450000000, deviceId=-1, source=0x101, displayId=-1 } to com.fiio.music/com.fiio.music (userId=0)
+10-06 20:18:27.640  1878  2068 I MediaSessionService: tempAllowlistTargetPkgIfPossible callingPackage:com.android.shell targetPackage:com.fiio.music reason:action=ACTION_UP;code=KEYCODE_MEDIA_PLAY [WIU] [FGS]
+10-06 20:18:27.640 21229 21229 I PlayBackManager: onMediaButtonEvent: >>> android.intent.action.MEDIA_BUTTON
+10-06 20:18:27.640 21229 21229 I PlayBackManager: onMediaButtonEvent event action : >>> KeyEvent { action=ACTION_DOWN, keyCode=KEYCODE_MEDIA_PLAY, scanCode=0, metaState=0, flags=0x0, repeatCount=0, eventTime=71654450000000, downTime=71654450000000, deviceId=-1, source=0x101, displayId=-1 }
+10-06 20:18:27.641 21229 21229 I PlayBackManager: onMediaButtonEvent: >>> android.intent.action.MEDIA_BUTTON
+10-06 20:18:27.641 21229 21229 I PlayBackManager: onMediaButtonEvent event action : >>> KeyEvent { action=ACTION_UP, keyCode=KEYCODE_MEDIA_PLAY, scanCode=0, metaState=0, flags=0x0, repeatCount=0, eventTime=71654450000000, downTime=71654450000000, deviceId=-1, source=0x101, displayId=-1 }
+10-06 20:18:27.641 21229 21229 I MediaPlayerService: playOrPause: mSemaphore : true
+10-06 20:18:27.641 21229 21343 I MediaPlayerService: playOrPause: playState : 1 isPlayRouteChange : false isLhdcToAvrcp : false
+10-06 20:18:27.642 21229 21343 I PlayBackManager: FiiOMusic >>> requireAudioFocus , currentAudioFocus : -1
+10-06 20:18:27.642  1878  2068 I MediaFocusControl: requestAudioFocus() from uid/pid 10058/21229 AA=USAGE_MEDIA/CONTENT_TYPE_UNKNOWN clientId=android.media.AudioManager@4e57f9fcom.fiio.music.service.PlayBackManager$AudioFocusCallback@693f8ec callingPack=com.fiio.music req=1 flags=0x2 sdk=35
+10-06 20:18:27.643 21229 21343 I PlayBackManager: requireAudioFocus playingsong : Song{song_name='1k_30dBFS', song_file_path='/storage/emulated/0/Music/ALLTODSD/1k_30dBFS.flac', song_file_name='1k_30dBFS.flac', song_track=0}
+10-06 20:18:27.643 21229 21343 I PlayBackManager: requireAudioFocus result : 1
+10-06 20:18:27.643 21229 21343 E AudioSystem-JNI: android_media_AudioSystem_setCodecParam 100 0 192000 0
+10-06 20:18:27.643 27855 27875 D AudioFlinger: AudioFlinger::setCodecParam 100 0 192000 0 
+10-06 20:18:27.644 27856 27949 D fiiodevice: fiio_adev_set_codec_param, type:100 param1:0 param2:192000 param3:0
+10-06 20:18:27.644 21229 21343 I FiioMediaPlayer: creatAudioTrack setCodecParam Ret : 0
+10-06 20:18:27.645 21229 21343 D AudioTrack: start:set to pcm mode!
+10-06 20:18:27.645 21229 21343 D AudioTrack: start(53): prior state:STATE_FLUSHED lastMode 0 curMode 0
+10-06 20:18:27.645 21229 21343 D AudioTrack: config_audio_params:mSampleRate=192000 mFormat=3 check AudioFlinger sampleRate=88200 format=3 p2d=0
+10-06 20:18:27.645 21229 21343 E AudioTrack: config_audio_params:goto create retrack for sample rate or format not match
+10-06 20:18:27.647 27856 27949 D AHAL: FM: fm_get_parameters: 232: enter
+10-06 20:18:27.647 27856 27949 D AHAL: FM: fm_get_parameters: 239: exit
+10-06 20:18:27.648 27855 27875 D AudioFlinger: createTrack:updateParams = 1 sample_rate=192000 format=3 modeChange=0
+10-06 20:18:27.649 27856 27949 D AudioStream: astream_out_set_parameters: 1005: enter: usecase(0: deep-buffer-playback) kvpairs: sampling_rate=192000
+10-06 20:18:27.649 27856 27949 D AudioStream: SetParameters: 2609: enter 
+10-06 20:18:27.649 27856 27949 D AudioStream: SetParameters: 2675: local out
+10-06 20:18:27.649 27856 27949 D fiioprocess: processAudioConfigParams: begin +++++ srcRate 192000 srcFormat 3[436207618] srcCh 2
+10-06 20:18:27.649 27856 27949 D fiioaudio: match_audio_hardware_params: mode ALLTO32BIT srcRate 192000 srcFormat 3 halFormat 3 srcCh 2 dstRate 192000 dstFormat 3 frameSize 8 halRate 192000
+10-06 20:18:27.649 27856 27949 D fiioaudio: start_config_params: mode ALLTO32BIT tDstFormat 3 hwFormat 436207618 tDstRate 192000 hwRate 88200 tHalRate 192000 tHalFormat 3 lastHalFormat 3 lastRate 88200
+10-06 20:18:27.649 27856 27949 D fiioprocess: processAudioConfigParams: end ----- *halRate 192000 *halFormat 3 *dstRate 192000 *dstFormat 3
+10-06 20:18:27.649 27856 27949 D AudioStream: Standby: 2353: Enter
+10-06 20:18:27.649 27856 27949 D fiioaudio: ready_stop_service_action
+10-06 20:18:27.649 27856 27949 D AudioStream: Standby: 2439: Exit ret: 0
+10-06 20:18:27.649 27856 27949 D AudioStream: SetParameters(): sample_rate change (88200 >> 192000), hal rate:192000  hw rate: 192000 ret:6 standby 1
+10-06 20:18:27.649 27856 27949 D AudioStream: astream_out_set_parameters: 1022: Exit ret: 0
+10-06 20:18:27.649 27856 27948 D AudioStream: GetBufferSize: 2976: type 2
+10-06 20:18:27.649 27855 27891 I AudioFlinger: HAL output buffer size 3840 frames, normal sink buffer size 3840 frames
+10-06 20:18:27.650 27856 27949 D AudioStream: astream_out_get_parameters: 1039: enter
+10-06 20:18:27.650 27856 27949 D AudioStream: astream_out_get_parameters: 1061: keys: supports_hw_suspend
+10-06 20:18:27.650 27856 27949 D AudioStream: astream_out_get_parameters: 1100: exit: returns - supports_hw_suspend=0
+10-06 20:18:27.650 27855 27891 D AudioFlinger: checkForNewParameter_l want to Format_from_SR_C mSampleRate = 192000 mChannelCount = 2 mFormat = 3
+10-06 20:18:27.650 27856 27948 D AudioStream: GetBufferSize: 2976: type 2
+10-06 20:18:27.651 27856 27948 D AudioStream: astream_out_set_parameters: 1005: enter: usecase(0: deep-buffer-playback) kvpairs: format=3
+10-06 20:18:27.651 27856 27948 D AudioStream: SetParameters: 2609: enter 
+10-06 20:18:27.651 27856 27948 D AudioStream: SetParameters(): check format (3), ret:1
+10-06 20:18:27.651 27856 27948 D AudioStream: SetParameters: 2713: local out
+10-06 20:18:27.651 27856 27948 D fiioprocess: processAudioConfigParams: begin +++++ srcRate 192000 srcFormat 3[436207618] srcCh 2
+10-06 20:18:27.651 27856 27948 D fiioaudio: match_audio_hardware_params: mode ALLTO32BIT srcRate 192000 srcFormat 3 halFormat 3 srcCh 2 dstRate 192000 dstFormat 3 frameSize 8 halRate 192000
+10-06 20:18:27.651 27856 27948 D fiioaudio: start_config_params: mode ALLTO32BIT tDstFormat 3 hwFormat 436207618 tDstRate 192000 hwRate 88200 tHalRate 192000 tHalFormat 3 lastHalFormat 3 lastRate 192000
+10-06 20:18:27.651 27856 27948 D fiioprocess: processAudioConfigParams: end ----- *halRate 192000 *halFormat 3 *dstRate 192000 *dstFormat 3
+10-06 20:18:27.651 27856 27948 D AudioStream: SetParameters(): format change (3 >> 3), hal format 3 hw format config 3 standby 1
+10-06 20:18:27.651 27856 27948 D AudioStream: Standby: 2353: Enter
+10-06 20:18:27.651 27856 27948 D fiioaudio: ready_stop_service_action
+10-06 20:18:27.651 27856 27948 D AudioStream: Standby: 2439: Exit ret: 0
+10-06 20:18:27.651 27856 27948 D AudioStream: astream_out_set_parameters: 1022: Exit ret: 0
+10-06 20:18:27.652 27856 27949 D AudioStream: GetBufferSize: 2976: type 2
+10-06 20:18:27.652 27855 27891 I AudioFlinger: HAL output buffer size 3840 frames, normal sink buffer size 3840 frames
+10-06 20:18:27.652 27856 27949 D AudioStream: astream_out_get_parameters: 1039: enter
+10-06 20:18:27.652 27856 27949 D AudioStream: astream_out_get_parameters: 1061: keys: supports_hw_suspend
+10-06 20:18:27.652 27856 27949 D AudioStream: astream_out_get_parameters: 1100: exit: returns - supports_hw_suspend=0
+10-06 20:18:27.652 27855 27891 D AudioFlinger: checkForNewParameter_l want to Format_from_SR_C mSampleRate = 192000 mChannelCount = 2 mFormat = 3
+10-06 20:18:27.652 27855 27875 D AudioFlinger: createTrack_l(): requested flags (00000008) and output flags (00000008)
+10-06 20:18:27.653 27855 27875 D AudioSystem: calculateMinFrameCount afLatency 109  afFrameCount 3840  afSampleRate 192000  sampleRate 192000  speed 1.000000  minBufCount: 5
+10-06 20:18:27.653 27855 27875 D AudioFlinger: Client defaulted notificationFrames to 9605 for frameCount 19210
+10-06 20:18:27.654 27855 27875 D AF::TrackHandle: OpPlayAudio: track:77 usage:1 not muted
+10-06 20:18:27.655 27856 27949 D AudioStream: astream_out_get_parameters: 1039: enter
+10-06 20:18:27.655 27856 27949 D AudioStream: astream_out_get_parameters: 1061: keys: is_direct_pcm_track
+10-06 20:18:27.655 27856 27949 D AudioStream: astream_out_get_parameters: 1100: exit: returns - is_direct_pcm_track=false
+10-06 20:18:27.658 21229 21343 D AudioTrack: config_audio_params:mSampleRate=192000 mFormat=3 check AudioFlinger sampleRate=88200 format=3 p2d=0 updateParams=0 isOutputDeviceChange=0 isMQA=0
+10-06 20:18:27.660 27855 27873 W AudioFlinger: The package name(android) provided does not correspond to the uid 1041
+10-06 20:18:27.663 27856 27949 I EffectsFactory: EffectCreate() create_effect
+10-06 20:18:27.664 27855 27873 W AudioFlinger: moveEffectChain_l() effect chain for session 0 not on source thread 0xb40000730ef22010
+10-06 20:18:27.665 27855 27873 D APM_AudioPolicyManager: checkAndSetVolume() volumeDb = 0.000000, index = 54, current device = 0x2
+10-06 20:18:27.666 21229 21343 E FiioMediaPlayer: ctrlTimer..2
+10-06 20:18:27.666 21229 21343 W xyz     : startTimer timer_couting=0
+10-06 20:18:27.666 21229 21343 I FiioMediaPlayer: stayAwake: acquire >>
+10-06 20:18:27.667 27856 27950 D fiioprocess: processAudioInit: begin++++++++: type 0 pid 0 uid 0 current tPid 0 tUid 0 srcRate 192000 srcFormat 3[436207618] srcCh 2
+10-06 20:18:27.667 27856 27950 D fiioaudio: start_service_action:begin +++++ srcRate 192000 srcFormat 3
+10-06 20:18:27.667 27856 27950 D fiioaudio: stop_service_action:begin state 1 thread state 2
+10-06 20:18:27.669 21229 21229 I MediaPlayerService: updatePlayBackState: state : 3
+10-06 20:18:27.670 21229 21229 I MediaPlayerService: updatePlayBackState: current : 30000
+10-06 20:18:27.670 21229 21229 I NavigationActivity: onReceive: BROADCASTRECEVIER_ACTON update : update state navobser:[LocalMusicFragment{5c05d4a} (e7182c78-0646-43a9-a2d2-f99ada58957b id=0x7f090a59 tag=android:switcher:2131298905:0), PlaylistFragment{1423e3} (6444059c-3d5a-45de-9177-64019b71c499 id=0x7f090a59 tag=android:switcher:2131298905:1), LanMainFragment{55f81ef} (4b8bdfdb-001f-4fe6-a244-3eac923d3906 id=0x7f090a59 tag=android:switcher:2131298905:2), SettingMenuFragment{11b54fc} (db2a9564-65a6-484b-94af-fc08e97213ec id=0x7f090a59 tag=android:switcher:2131298905:3)]
+10-06 20:18:27.670 21229 21229 I BaseTabFm: notifyPlayStateFALSE:localmusic_allmusic
+10-06 20:18:27.670 21229 21229 I BaseTabFm: notifyPlayStateFALSE:localmusic_artist
+10-06 20:18:27.670 21229 21229 I BaseTabFm: notifyPlayStateFALSE:localmusic_album
+10-06 20:18:27.670 21229 21229 I BaseTabFm: notifyPlayStateFALSE:localmusic_style
+10-06 20:18:27.670 21229 21229 I BaseTabFm: notifyPlayStateFALSE:localmusic_folder
+10-06 20:18:27.670 21229 21229 I BaseTabFm: notifyPlayStateFALSE:localmusic_year
+10-06 20:18:27.670 21229 21229 I BaseTabFm: notifyPlayStateFALSE:localmusic_sample
+10-06 20:18:27.670 21229 21229 I BaseTabFm: notifyPlayStateFALSE:localmusic_format
+10-06 20:18:27.670 21229 21229 I BaseTabFm: notifyPlayStateFALSE:localmusic_composer
+10-06 20:18:27.670 21229 21229 I BaseTabFm: notifyPlayStateFALSE:playlist_mymlove
+10-06 20:18:27.670 21229 21229 I BaseTabFm: notifyPlayStateFALSE:playlist_playlist
+10-06 20:18:27.670 21229 21229 I BaseTabFm: notifyPlayStateFALSE:playlist_recentplay
+10-06 20:18:27.670 21229 21229 I BaseTabFm: notifyPlayStateFALSE:playlist_oftenplay
+10-06 20:18:27.670 21229 21229 I BaseTabFm: notifyPlayStateFALSE:playlist_recentadd
+10-06 20:18:27.673 21229 21229 I BaseBrowserModel: calculatePos: playingSong : Song{song_name='1k_30dBFS', song_file_path='/storage/emulated/0/Music/ALLTODSD/1k_30dBFS.flac', song_file_name='1k_30dBFS.flac', song_track=0}, state : 0
+10-06 20:18:27.674  2111  2111 D MediaDataManager: State updated outside of notification
+10-06 20:18:27.676  2111  2111 W ConstraintSet: id unknown center_vertical_guideline
+10-06 20:18:27.676  2111  2111 W ConstraintSet: id unknown action_button_guideline
+10-06 20:18:27.676  2111  2111 W ConstraintSet: id unknown icon
+10-06 20:18:27.676  2111  2111 W ConstraintSet: id unknown media_seamless
+10-06 20:18:27.676  2111  2111 W ConstraintSet: id unknown media_action_barrier_start
+10-06 20:18:27.676  2111  2111 W ConstraintSet: id unknown media_action_barrier_end
+10-06 20:18:27.676  2111  2111 W ConstraintSet: id unknown media_action_barrier_top
+10-06 20:18:27.677 21229 21229 I IAppWidgetProvider: PLAYSTATE:0
+10-06 20:18:27.678 21229 21229 I BaseAdapter: setCurPlayingPos:5:5true
+10-06 20:18:27.678 21229 21229 I LocateHelper: needDisplayLocateButton: currentPos : 5 minPos : 0 maxPos : 6
+10-06 20:18:27.676  2111  2111 W ConstraintSet: id unknown remove_text
+10-06 20:18:27.679  2111  2111 W ConstraintSet: id unknown settings
+10-06 20:18:27.679  2111  2111 W ConstraintSet: id unknown dismiss
+10-06 20:18:27.679  2111  2111 W ConstraintSet: id unknown cancel
+10-06 20:18:27.681  2221  2221 I FiioNotificationService: onPlaybackStateChangedPlaying:PlaybackState {state=3, position=30000, buffered position=0, speed=1.0, updated=71654481, actions=895, custom actions=[], active item id=-1, error=null} title:1k_30dBFS packageName:com.fiio.music
+10-06 20:18:27.681  2221  2221 I FiioNotificationService: onPlaybackStateChangedPlayingother:PlaybackState {state=3, position=30000, buffered position=0, speed=1.0, updated=71654481, actions=895, custom actions=[], active item id=-1, error=null}
+10-06 20:18:27.683  1878  1961 E ActivityManager: Sending non-protected broadcast com.android.systemui.action.FIIO_CHANGED_PLAYBACK_STATE from system 2221:com.fiio.devicevendor/1000 pkg com.fiio.devicevendor
+10-06 20:18:27.683  1878  1961 E ActivityManager: java.lang.Throwable
+10-06 20:18:27.683  1878  1961 E ActivityManager: 	at com.android.server.am.ActivityManagerService.checkBroadcastFromSystem(ActivityManagerService.java:13735)
+10-06 20:18:27.683  1878  1961 E ActivityManager: 	at com.android.server.am.ActivityManagerService.broadcastIntentLocked(ActivityManagerService.java:14457)
+10-06 20:18:27.683  1878  1961 E ActivityManager: 	at com.android.server.am.ActivityManagerService.broadcastIntentLocked(ActivityManagerService.java:13753)
+10-06 20:18:27.683  1878  1961 E ActivityManager: 	at com.android.server.am.ActivityManagerService.broadcastIntentWithFeature(ActivityManagerService.java:14631)
+10-06 20:18:27.683  1878  1961 E ActivityManager: 	at android.app.IActivityManager$Stub.onTransact(IActivityManager.java:2296)
+10-06 20:18:27.683  1878  1961 E ActivityManager: 	at com.android.server.am.ActivityManagerService.onTransact(ActivityManagerService.java:2656)
+10-06 20:18:27.683  1878  1961 E ActivityManager: 	at android.os.Binder.execTransactInternal(Binder.java:1280)
+10-06 20:18:27.683  1878  1961 E ActivityManager: 	at android.os.Binder.execTransact(Binder.java:1244)
+10-06 20:18:27.678 27856 28678 D fiioaudio: process_audio_loop:exit
+10-06 20:18:27.692 27856 27950 D fiioaudio: stop_service_action:end
+10-06 20:18:27.692 27856 27950 D fiioaudio: match_audio_hardware_params: mode ALLTO32BIT srcRate 192000 srcFormat 3 halFormat 3 srcCh 2 dstRate 192000 dstFormat 3 frameSize 8 halRate 192000
+10-06 20:18:27.692 27856 27950 D fiioaudio: start_service_action: convert_size 4096 hwRate 192000 hwFormat 3
+10-06 20:18:27.692 27856 27950 D fiioaudio: start_service_action:begin ----- srcRate 192000 srcFormat 3
+10-06 20:18:27.692 27856 27950 D fiioprocess: processAudioInit:end -------------
+10-06 20:18:27.692 27856 27950 D fiioprocess: processAudioEvent:update ui state is_mqa 0 mqa_type 0 mqa_state 0 mqa_orate 0 mqa_bit 0 isDSD 0 d2p 0
+10-06 20:18:27.692 27856 27950 D fiioaudio: update_current_play_info: update ui type:0 state:0 original_rate:192000 current_rate:192000 bit_depth:32
+10-06 20:18:27.693 27856 28723 D fiioaudio: process_audio_loop:begin
+10-06 20:18:27.696 27856 27950 D fiioprocess: processAudioEvent:skip frame 1 outSize 30720
+10-06 20:18:27.697 27856 27950 D AudioStream: AutoPerfLock: 273: (Acquired) perf_lock_handle: 0x2a0, count: 1
+10-06 20:18:27.697 27856 27950 D AudioStream: Open: 3086: ## local out config hardware params dst config format=       3  ##
+10-06 20:18:27.697 27856 27950 D AudioStream: Open: 3087: ## local out config hardware params dst sample rate  =  192000  ##
+10-06 20:18:27.697 27856 27950 D AudioStream: Open: 3088: ## local out config hardware params dst kernel format=      10  ##
+10-06 20:18:27.697 27856 27950 D AudioStream: Open: 3089: ## local out config hardware params src config format=       3  ##
+10-06 20:18:27.697 27856 27950 D AudioStream: Open: 3090: ## local out config hardware params src sample rate  =  192000  ##
+10-06 20:18:27.697 27856 27950 I AudioStream: Open: 3099: Enter: OutPrimary usecase(0: deep-buffer-playback)
+10-06 20:18:27.697 27856 27950 D AudioStream: Open: 3105: no_of_devices 1
+10-06 20:18:27.697 27856 27950 D AudioStream: Open: 3125: streamAttributes_.type 2
+10-06 20:18:27.697 27856 27950 D AudioStream: Open: 3155: check streamAttributes_.type 2
+10-06 20:18:27.697 27856 27950 D AudioStream: Open: 3171: halInputFormat 3 halOutputFormat 3 palformat 23
+10-06 20:18:27.697 27856 27950 I PAL: ResourceManager: getParameter: 7893: get parameter for HIFI PCM Filter
+10-06 20:18:27.697 27856 27950 D AudioStream: Open: 3231: channels 2 samplerate 192000 format id 23, stream type 2  stream bitwidth 32
+10-06 20:18:27.697 27856 27950 D AudioStream: Open: 3232: msample_rate 0 mchannels 0 mNoOfOutDevices 1
+10-06 20:18:27.697 27856 27950 I PAL: API: pal_stream_open: 160: Enter, stream type:2
+10-06 20:18:27.697 27856 27950 I PAL: API: pal_stream_open: 163: attributes out_media_config sample 192000 width 32
+10-06 20:18:27.697 27856 27950 I PAL: API: pal_stream_open: 166: attributes in_media_config sample 0 width 0
+10-06 20:18:27.697 27856 27950 I PAL: ResourceManager: isStreamSupported: 2347: config suppported
+10-06 20:18:27.697 27856 27950 E PAL: StreamPCM: StreamPCM: 133: Create new Devices with no_of_devices - 1
+10-06 20:18:27.697 27856 27950 I PAL: ResourceManager: getActiveStream_l: 4972: no active streams found for device 3 ret -2
+10-06 20:18:27.697 27856 27950 I PAL: ResourceManager: getActiveStream_l: 4972: no active streams found for device 3 ret -2
+10-06 20:18:27.697 27856 27950 I PAL: Device: setDeviceAttributes: 303: DeviceAttributes for Device Id 3 updated sample 192000 width 32
+10-06 20:18:27.697 27856 27950 I PAL: ResourceManager: allocateFrontEndIds: 5824: allocateFrontEndIds: front end 117
+10-06 20:18:27.697 27856 27950 I PAL: PayloadBuilder: populateStreamKV: 2282: stream type 2
+10-06 20:18:27.697 27856 27950 I PAL: PayloadBuilder: getSelectorValues: 2110: Direction: 1
+10-06 20:18:27.697 27856 27950 I PAL: PayloadBuilder: getSelectorValues: 2126: Instance: 1
+10-06 20:18:27.697 27856 27950 I PAL: PayloadBuilder: findKVs: 2000: key: 0xa1000000 value: 0xa1000001
+10-06 20:18:27.697 27856 27950 I PAL: PayloadBuilder: findKVs: 2000: key: 0xab000000 value: 0x1
+10-06 20:18:27.697 27856 27950 I PAL: PayloadBuilder: populateDeviceKV: 2345: Enter device id:3
+10-06 20:18:27.697 27856 27950 I PAL: PayloadBuilder: findKVs: 2013: key: 0xa2000000 value: 0xa2000001
+10-06 20:18:27.697 27856 27950 I PAL: PayloadBuilder: populateDeviceKV: 2373: Exit device id:3, status 0
+10-06 20:18:27.697 27856 27950 I PAL: PayloadBuilder: populateDevicePPKV: 2426: Rx device id:3
+10-06 20:18:27.697 27856 27950 I PAL: PayloadBuilder: getSelectorValues: 2180: stream type: 2
+10-06 20:18:27.697 27856 27950 I PAL: PayloadBuilder: findKVs: 2000: key: 0xa2000000 value: 0xa2000001
+10-06 20:18:27.697 27856 27950 I PAL: PayloadBuilder: findKVs: 2000: key: 0xac000000 value: 0xac000002
+10-06 20:18:27.697 27856 27950 I PAL: PayloadBuilder: populateDevicePPCkv: 2567: SpeakerProt Status[0], RAS Status[0]
+10-06 20:18:27.697 27856 27950 I AGM: device: device_set_metadata: 691 Setting device metadata for MI2S-LPAIF_VA-RX-PRIMARY
+10-06 20:18:27.697 27856 27950 D AGM: metadata: metadata_print: 79 *************************Metadata*************************
+10-06 20:18:27.697 27856 27950 D AGM: metadata: metadata_print: 80 GKV size:1
+10-06 20:18:27.697 27856 27950 D AGM: metadata: metadata_print: 83 key:0xa2000000, value:0xa2000001 
+10-06 20:18:27.697 27856 27950 D AGM: metadata: metadata_print: 87 
+10-06 20:18:27.697 27856 27950 D AGM: metadata: CKV count:0
+10-06 20:18:27.697 27856 27950 D AGM: metadata: metadata_print: 92 
+10-06 20:18:27.697 27856 27950 D AGM: metadata: metadata_print: 94 Property ID:134217744
+10-06 20:18:27.697 27856 27950 D AGM: metadata: metadata_print: 95 property count:2
+10-06 20:18:27.697 27856 27950 D AGM: metadata: metadata_print: 98 Property Values: 
+10-06 20:18:27.697 27856 27950 D AGM: metadata: metadata_print: 100 0x2 
+10-06 20:18:27.697 27856 27950 D AGM: metadata: metadata_print: 100 0x5 
+10-06 20:18:27.697 27856 27950 D AGM: metadata: metadata_print: 102 
+10-06 20:18:27.697 27856 27950 D AGM: metadata: metadata_print: 103 ****************Metadata Done***************************
+10-06 20:18:27.697 27856 27950 D AGM: metadata: 
+10-06 20:18:27.697 27856 27950 D agm_server_wrapper: Aif id 14 already added to session list of 117
+10-06 20:18:27.697 27856 27950 I AGM: session: session_obj_set_sess_aif_metadata: 1728 Setting metadata for sess aif id 14
+10-06 20:18:27.697 27856 27950 D AGM: metadata: metadata_print: 79 *************************Metadata*************************
+10-06 20:18:27.697 27856 27950 D AGM: metadata: metadata_print: 80 GKV size:2
+10-06 20:18:27.697 27856 27950 D AGM: metadata: metadata_print: 83 key:0xa2000000, value:0xa2000001 
+10-06 20:18:27.697 27856 27950 D AGM: metadata: metadata_print: 83 key:0xac000000, value:0xac000002 
+10-06 20:18:27.697 27856 27950 D AGM: metadata: metadata_print: 87 
+10-06 20:18:27.697 27856 27950 D AGM: metadata: CKV count:1
+10-06 20:18:27.697 27856 27950 D AGM: metadata: metadata_print: 90 key:0xd2000000, value:0x0 
+10-06 20:18:27.697 27856 27950 D AGM: metadata: metadata_print: 92 
+10-06 20:18:27.697 27856 27950 D AGM: metadata: metadata_print: 94 Property ID:134217744
+10-06 20:18:27.697 27856 27950 D AGM: metadata: metadata_print: 95 property count:1
+10-06 20:18:27.697 27856 27950 D AGM: metadata: metadata_print: 98 Property Values: 
+10-06 20:18:27.697 27856 27950 D AGM: metadata: metadata_print: 100 0x3 
+10-06 20:18:27.697 27856 27950 D AGM: metadata: metadata_print: 102 
+10-06 20:18:27.697 27856 27950 D AGM: metadata: metadata_print: 103 ****************Metadata Done***************************
+10-06 20:18:27.697 27856 27950 D AGM: metadata: 
+10-06 20:18:27.697 27856 27950 I AGM: session: session_obj_set_sess_aif_metadata: 1748 Exit
+10-06 20:18:27.697 27856 27950 D agm_server_wrapper: Aif id 14 already added to session list of 117
+10-06 20:18:27.697 27856 27950 I AGM: API: agm_session_aif_connect: 559 connecting aifid:14 with session id=117
+10-06 20:18:27.697 27856 27950 I PAL: Device: open: 373: Enter. deviceCount 0 for device id 3 (PAL_DEVICE_OUT_SPEAKER)
+10-06 20:18:27.697 27856 27950 I PAL: SessionAlsaUtils: setDeviceMediaConfig: 802: MI2S-LPAIF_VA-RX-PRIMARY rate ch fmt data_fmt 192000 2 10 1
+10-06 20:18:27.697 27856 27950 D audio_route: Apply path: speaker
+10-06 20:18:27.698  2111  2111 W ConstraintSet: id unknown center_vertical_guideline
+10-06 20:18:27.698  2111  2111 W ConstraintSet: id unknown action_button_guideline
+10-06 20:18:27.698  2111  2111 W ConstraintSet: id unknown icon
+10-06 20:18:27.698  2111  2111 W ConstraintSet: id unknown media_seamless
+10-06 20:18:27.698  2111  2111 W ConstraintSet: id unknown media_action_barrier_start
+10-06 20:18:27.698  2111  2111 W ConstraintSet: id unknown media_action_barrier_end
+10-06 20:18:27.698  2111  2111 W ConstraintSet: id unknown media_action_barrier_top
+10-06 20:18:27.698  2111  2111 W ConstraintSet: id unknown remove_text
+10-06 20:18:27.698  2111  2111 W ConstraintSet: id unknown settings
+10-06 20:18:27.698  2111  2111 W ConstraintSet: id unknown dismiss
+10-06 20:18:27.698  2111  2111 W ConstraintSet: id unknown cancel
+10-06 20:18:27.701 27856 27950 I PAL: Device: open: 408: Exit. deviceCount 1 for device id 3 (PAL_DEVICE_OUT_SPEAKER), exit status: 0
+10-06 20:18:27.701 27856 27950 I PAL: API: pal_stream_open: 193: sAttr out_media_config sample 192000 width 32
+10-06 20:18:27.701 27856 27950 I PAL: API: pal_stream_open: 195: sAttr in_media_config sample 0 width 0
+10-06 20:18:27.701 27856 27950 I PAL: ResourceManager: GetConcurrencyInfo: 4343: stream type 2 Tx conc 0, Rx conc 1, concurrency allowed
+10-06 20:18:27.702 27856 27950 I PAL: ResourceManager: GetConcurrencyInfo: 4343: stream type 2 Tx conc 0, Rx conc 1, concurrency allowed
+10-06 20:18:27.702 27856 27950 I PAL: ResourceManager: GetConcurrencyInfo: 4343: stream type 2 Tx conc 0, Rx conc 1, concurrency allowed
+10-06 20:18:27.702 27856 27950 I PAL: API: pal_stream_open: 206: Exit. Value of stream_handle 0xb400007109b4cb30K, status 0
+10-06 20:18:27.702 27856 27950 D AudioStream: GetBufferSize: 2976: type 2
+10-06 20:18:27.702 27856 27950 D AudioStream: Open: 3359: fragment_size_ 30720 fragments_ 2
+10-06 20:18:27.702 27856 27950 D AudioStream: Open: 3389: Exit ret: 0
+10-06 20:18:27.702 27856 27950 D AudioStream: ~AutoPerfLock: 283: (release) perf_lock_handle: 0x2a0, count: 1
+10-06 20:18:27.702 27856 27950 D AudioStream: ~AutoPerfLock: 287: Releasing perf_lock_handle: 0x2a0
+10-06 20:18:27.702 27856 27950 D AudioStream: AutoPerfLock: 273: (Acquired) perf_lock_handle: 0x2a1, count: 1
+10-06 20:18:27.702 27856 27950 I PAL: StreamPCM: setVolume: 795: Volume payload mask:3 vol:1.000000
+10-06 20:18:27.702 27856 27950 I PAL: API: pal_stream_start: 269: Enter. Stream handle 0xb400007109b4cb30K
+10-06 20:18:27.702 27856 27950 I PAL: SessionAlsaUtils: setDeviceMediaConfig: 802: MI2S-LPAIF_VA-RX-PRIMARY rate ch fmt data_fmt 192000 2 10 1
+10-06 20:18:27.702 27856 27950 E PAL: ResourceManager: voteSleepMonitor: 1350: ioctl device is not open
+10-06 20:18:27.703 27856 27950 D agm_client_wrapper: agm_session_open called with handle = 2c446d10 , *handle = 0
+10-06 20:18:27.881 27856 27950 D AGM: graph: graph_open: 535 entry
+10-06 20:18:27.882 27856 27950 D AGM: metadata: metadata_print: 79 *************************Metadata*************************
+10-06 20:18:27.882 27856 27950 D AGM: metadata: metadata_print: 80 GKV size:4
+10-06 20:18:27.882 27856 27950 D AGM: metadata: metadata_print: 83 key:0xa1000000, value:0xa1000001 
+10-06 20:18:27.882 27856 27950 D AGM: metadata: metadata_print: 83 key:0xab000000, value:0x1 
+10-06 20:18:27.882 27856 27950 D AGM: metadata: metadata_print: 83 key:0xa2000000, value:0xa2000001 
+10-06 20:18:27.882 27856 27950 D AGM: metadata: metadata_print: 83 key:0xac000000, value:0xac000002 
+10-06 20:18:27.882 27856 27950 D AGM: metadata: metadata_print: 87 
+10-06 20:18:27.882 27856 27950 D AGM: metadata: CKV count:2
+10-06 20:18:27.882 27856 27950 D AGM: metadata: metadata_print: 90 key:0xa4000000, value:0xf 
+10-06 20:18:27.882 27856 27950 D AGM: metadata: metadata_print: 90 key:0xd2000000, value:0x0 
+10-06 20:18:27.882 27856 27950 D AGM: metadata: metadata_print: 92 
+10-06 20:18:27.882 27856 27950 D AGM: metadata: metadata_print: 94 Property ID:134217744
+10-06 20:18:27.882 27856 27950 D AGM: metadata: metadata_print: 95 property count:4
+10-06 20:18:27.882 27856 27950 D AGM: metadata: metadata_print: 98 Property Values: 
+10-06 20:18:27.882 27856 27950 D AGM: metadata: metadata_print: 100 0x1 
+10-06 20:18:27.882 27856 27950 D AGM: metadata: metadata_print: 100 0x3 
+10-06 20:18:27.882 27856 27950 D AGM: metadata: metadata_print: 100 0x2 
+10-06 20:18:27.882 27856 27950 D AGM: metadata: metadata_print: 100 0x5 
+10-06 20:18:27.882 27856 27950 D AGM: metadata: metadata_print: 102 
+10-06 20:18:27.882 27856 27950 D AGM: metadata: metadata_print: 103 ****************Metadata Done***************************
+10-06 20:18:27.882 27856 27950 D AGM: metadata: 
+10-06 20:18:27.882 27856 27950 E ACDB    : AcdbCmdGetGraphAlias:4153 Error[19]: Graph Alias chunk data does not exist. Is it enabled?.
+10-06 20:18:27.882 27856 27950 E gsl     : gsl_get_graph_alias:2182 acdb get graph alias failed 19, len 255
+10-06 20:18:27.882 27856 27950 D AGM: graph: print_graph_alias: 2076 gsl_get_graph_alias failed: ret = 19
+10-06 20:18:27.882 27856 27950 D AGM: graph: graph_open: 615 miid 4001 mid 7001000 tag c0000002
+10-06 20:18:27.882 27856 27950 D AGM: graph: graph_open: 663 miid 43b1 mid 700100a tag c0000004
+10-06 20:18:27.882 27856 27950 D AGM: graph: graph_open: 615 miid 4019 mid 7001019 tag c0000006
+10-06 20:18:27.882 27856 27950 D AGM: graph: graph_open: 615 miid 4003 mid 7001005 tag c000000e
+10-06 20:18:27.882 27856 27950 D AGM: graph: graph_open: 615 miid 4004 mid 7001003 tag c0000010
+10-06 20:18:27.882 27856 27950 D AGM: graph: graph_open: 615 miid 4163 mid 7001032 tag c0000013
+10-06 20:18:27.882 27856 27950 I GPR:    : __gpr_cmd_register_v2:902 GPR Register: Source Port is 8208 heap_index: 0
+10-06 20:18:27.882 27856 27950 I gsl     : gsl_graph_open_sgids_and_connections:2725 num_sgid= 4
+10-06 20:18:27.882 27856 27950 I gsl     : gsl_graph_open_sgids_and_connections:2726 sg list:
+10-06 20:18:27.882 27856 27950 I gsl     : gsl_graph_open_sgids_and_connections:2728 b0000002
+10-06 20:18:27.882 27856 27950 I gsl     : gsl_graph_open_sgids_and_connections:2728 b0000008
+10-06 20:18:27.882 27856 27950 I gsl     : gsl_graph_open_sgids_and_connections:2728 b000001c
+10-06 20:18:27.882 27856 27950 I gsl     : gsl_graph_open_sgids_and_connections:2728 b0000001
+10-06 20:18:27.882 27856 27950 I gsl     : gsl_print_sg_conn_info:180 num_sg_conn = 3
+10-06 20:18:27.882 27856 27950 I gsl     : gsl_print_sg_conn_info:182 sg b0000008 has 1 children:
+10-06 20:18:27.882 27856 27950 I gsl     : gsl_print_sg_conn_info:185 b0000002, 
+10-06 20:18:27.882 27856 27950 I gsl     : gsl_print_sg_conn_info:182 sg b000001c has 1 children:
+10-06 20:18:27.882 27856 27950 I gsl     : gsl_print_sg_conn_info:185 b0000008, 
+10-06 20:18:27.882 27856 27950 I gsl     : gsl_print_sg_conn_info:182 sg b0000001 has 1 children:
+10-06 20:18:27.882 27856 27950 I gsl     : gsl_print_sg_conn_info:185 b000001c, 
+10-06 20:18:27.883  2111  2658 D SampleRateStatusControler: sampleRate = 192000, format = 0, audioType = 0
+10-06 20:18:27.885   516  1402 I audioadsprpcd: vendor/qcom/proprietary/adsprpc/src/apps_std_imp.c:988: Successfully opened file /vendor/dsp/adsp/CFCM.so.1
+10-06 20:18:27.888   516  1402 I audioadsprpcd: vendor/qcom/proprietary/adsprpc/src/apps_std_imp.c:988: Successfully opened file /vendor/dsp/adsp/SAPlusCmnModule.so.1
+10-06 20:18:27.891  2111  2111 W ConstraintSet: id unknown center_vertical_guideline
+10-06 20:18:27.891  2111  2111 W ConstraintSet: id unknown action_button_guideline
+10-06 20:18:27.891  2111  2111 W ConstraintSet: id unknown icon
+10-06 20:18:27.891  2111  2111 W ConstraintSet: id unknown media_seamless
+10-06 20:18:27.891  2111  2111 W ConstraintSet: id unknown media_action_barrier_start
+10-06 20:18:27.891  2111  2111 W ConstraintSet: id unknown media_action_barrier_end
+10-06 20:18:27.891  2111  2111 W ConstraintSet: id unknown media_action_barrier_top
+10-06 20:18:27.891  2111  2111 W ConstraintSet: id unknown remove_text
+10-06 20:18:27.891  2111  2111 W ConstraintSet: id unknown settings
+10-06 20:18:27.891  2111  2111 W ConstraintSet: id unknown dismiss
+10-06 20:18:27.891  2111  2111 W ConstraintSet: id unknown cancel
+10-06 20:18:27.896 27856 27950 E ACDB    : AcdbCmdGetProcSubgraphCalDataPersist:8416 Error[19]: No calibration found
+10-06 20:18:27.896 27856 27950 E ACDB    : AcdbCmdGetProcSubgraphCalDataPersist:8416 Error[19]: No calibration found
+10-06 20:18:27.896 27856 27950 E ACDB    : AcdbCmdGetProcSubgraphCalDataPersist:8416 Error[19]: No calibration found
+10-06 20:18:27.896 27856 27950 E ACDB    : AcdbCmdGetProcSubgraphCalDataPersist:8416 Error[19]: No calibration found
+10-06 20:18:27.896 27856 27950 D AGM: graph: graph_open: 694 graph_handle 0x47534c
+10-06 20:18:27.896 27856 27950 D AGM: graph: graph_open: 729 exit, ret 0
+10-06 20:18:27.896 27856 27950 D agm_client_wrapper: agm_session_open Received handle = 0x702c446d10 , *handle = b400007119b475d0
+10-06 20:18:27.896 27856 27950 D PLUGIN: pcm: agm_pcm_hw_params: 465 agm_pcm_hw_params: mode: 0
+10-06 20:18:27.896 27856 27950 I PAL: Session: updateCustomPayload: 359: customPayloadSize = 32
+10-06 20:18:27.896 27856 27950 D AGM: graph: graph_set_config: 1089 entry graph_handle 0x47534c
+10-06 20:18:27.896 27856 27950 D AGM: graph: graph_set_config: 1097 exit, graph handle 0x47534c, ret 0
+10-06 20:18:27.896 27856 27950 D AGM: graph: graph_prepare: 790 entry graph_handle 0x47534c
+10-06 20:18:27.896 27856 27950 D AGM: graph_module: configure_pcm_shared_mem_ep: 1605 entry mod tag c0000002 miid 4001 mid 7001000
+10-06 20:18:27.897 27856 27950 D AGM: graph_module: configure_pcm_shared_mem_ep: 1681 exit, ret 0
+10-06 20:18:27.897 27856 27950 D AGM: graph_module: configure_hw_ep_media_config: 665 entry mod tag c0000004 miid 43b1 mid 700100a
+10-06 20:18:27.897 27856 27950 D AGM: graph_module: configure_hw_ep_media_config: 695 rate 192000 bw 32 ch 2, data_fmt 1
+10-06 20:18:27.897 27856 27950 D AGM: graph_module: configure_hw_ep_media_config: 705 exit, ret 0
+10-06 20:18:27.897 27856 27950 E AGM: graph_module: configure_i2s_ep: 315 entry mod tag c0000004 miid 43b1 mid 700100a
+10-06 20:18:27.897 27856 27950 E AGM: graph_module: configure_i2s_ep: 366 hdr mid 43b1 pid 8001019 er_cd 0 param_sz 12
+10-06 20:18:27.897 27856 27950 E AGM: graph_module: configure_i2s_ep: 373 i2s intf cfg lpaif 3 indx 0 sd_ln_idx 1 ws_src 0
+10-06 20:18:27.897 27856 27950 D AGM: graph_module: configure_i2s_ep: 386 exit, ret 0
+10-06 20:18:27.897 27856 27950 D AGM: graph_module: configure_output_media_format: 791 entry mod tag c000000e miid 4003 mid 7001005
+10-06 20:18:27.898 27856 27950 D AGM: graph_module: configure_output_media_format: 922 exit, ret 0
+10-06 20:18:27.898 27856 27950 D AGM: graph_module: configure_output_media_format: 791 entry mod tag c0000010 miid 4004 mid 7001003
+10-06 20:18:27.898 27856 27950 D AGM: graph_module: configure_output_media_format: 922 exit, ret 0
+10-06 20:18:27.898 27856 27950 D AGM: graph_module: configure_spr: 1805 SPR module IID 4163
+10-06 20:18:27.898 27856 27950 D AGM: graph_module: configure_spr: 1828 HW EP module IID 43b1
+10-06 20:18:27.898 27856 27950 D AGM: graph: configure_buffer_params: 194 Enter
+10-06 20:18:27.898 27856 27950 D AGM: graph: configure_buffer_params: 257 Playback sess buf_sz 30720 num_bufs 2
+10-06 20:18:27.898 27856 27950 E AGM: graph: configure_buffer_params: 290 Unsupported buffer mode : 0, Default to Blocking
+10-06 20:18:27.899 27856 27950 D AGM: graph: configure_buffer_params: 310 exit, ret 0
+10-06 20:18:27.902 27856 27950 D AGM: graph: graph_prepare: 868 exit, ret 0
+10-06 20:18:27.902 27856 27950 D AGM: graph: graph_start: 882 entry graph_handle 0x47534c
+10-06 20:18:27.903  2111  2111 W ConstraintSet: id unknown center_vertical_guideline
+10-06 20:18:27.903  2111  2111 W ConstraintSet: id unknown action_button_guideline
+10-06 20:18:27.903  2111  2111 W ConstraintSet: id unknown icon
+10-06 20:18:27.903  2111  2111 W ConstraintSet: id unknown media_seamless
+10-06 20:18:27.903  2111  2111 W ConstraintSet: id unknown media_action_barrier_start
+10-06 20:18:27.903  2111  2111 W ConstraintSet: id unknown media_action_barrier_end
+10-06 20:18:27.904  2111  2111 W ConstraintSet: id unknown media_action_barrier_top
+10-06 20:18:27.904  2111  2111 W ConstraintSet: id unknown remove_text
+10-06 20:18:27.904  2111  2111 W ConstraintSet: id unknown settings
+10-06 20:18:27.904  2111  2111 W ConstraintSet: id unknown dismiss
+10-06 20:18:27.904  2111  2111 W ConstraintSet: id unknown cancel
+10-06 20:18:27.908 27856 27950 D AGM: graph: graph_start: 894 exit, ret 0
+10-06 20:18:27.910 27856 27950 I gsl     : gsl_graph_send_persist_cal:863 Skipping persist cal for SG_ID -1342177278: already started
+10-06 20:18:27.910 27856 27950 I gsl     : gsl_graph_send_persist_cal:863 Skipping persist cal for SG_ID -1342177272: already started
+10-06 20:18:27.910 27856 27950 I gsl     : gsl_graph_send_persist_cal:863 Skipping persist cal for SG_ID -1342177252: already started
+10-06 20:18:27.910 27856 27950 I gsl     : gsl_graph_send_persist_cal:863 Skipping persist cal for SG_ID -1342177279: already started
+10-06 20:18:27.910 27856 27950 I PAL: API: pal_stream_start: 300: Exit. status 0
+10-06 20:18:27.910 27856 27950 I AudioStream: configurePalOutputStream: 3638: notify GEF client of device config
+10-06 20:18:27.910 27856 27950 D generic_effect_ar: gef_device_config_cb: stream type=8 sample_rate=192000 device=2
+10-06 20:18:27.910 27856 27950 D AudioStream: ~AutoPerfLock: 283: (release) perf_lock_handle: 0x2a1, count: 1
+10-06 20:18:27.910 27856 27950 D AudioStream: ~AutoPerfLock: 287: Releasing perf_lock_handle: 0x2a1
+10-06 20:18:27.913 27856 27949 I gsl     : gsl_graph_send_persist_cal:863 Skipping persist cal for SG_ID -1342177278: already started
+10-06 20:18:27.913 27856 27949 I gsl     : gsl_graph_send_persist_cal:863 Skipping persist cal for SG_ID -1342177272: already started
+10-06 20:18:27.913 27856 27949 I gsl     : gsl_graph_send_persist_cal:863 Skipping persist cal for SG_ID -1342177252: already started
+10-06 20:18:27.913 27856 27949 I gsl     : gsl_graph_send_persist_cal:863 Skipping persist cal for SG_ID -1342177279: already started
+10-06 20:18:27.914 27856 27950 D AudioStream: SetVolume: 2738: Enter: left 1.000000, right 1.000000 for usecase(0: deep-buffer-playback)
+10-06 20:18:27.914 27856 27950 I PAL: StreamPCM: setVolume: 795: Volume payload mask:3 vol:1.000000
+10-06 20:18:27.914 27856 27950 E ACDB    : AcdbComputeDeltaCKV:5762 Error[19]: No calibration data can be found. There is no difference between CKV[new] and CKV[old].
+10-06 20:18:27.914 27856 27950 E ACDB    : AcdbCmdGetSubgraphCalDataNonPersist:5964 Error[19]: Failed to get the delta CKV
+10-06 20:18:27.914 27856 27950 I gsl     : gsl_graph_send_persist_cal:863 Skipping persist cal for SG_ID -1342177278: already started
+10-06 20:18:27.914 27856 27950 I gsl     : gsl_graph_send_persist_cal:863 Skipping persist cal for SG_ID -1342177272: already started
+10-06 20:18:27.914 27856 27950 I gsl     : gsl_graph_send_persist_cal:863 Skipping persist cal for SG_ID -1342177252: already started
+10-06 20:18:27.914 27856 27950 I gsl     : gsl_graph_send_persist_cal:863 Skipping persist cal for SG_ID -1342177279: already started
+10-06 20:18:27.914 27856 27950 D AudioStream: SetVolume: 2783: Exit ret: 0
+10-06 20:18:27.915 27856 27950 D fiioprocess: processAudioEvent:skip frame 2 outSize 30720
+10-06 20:18:27.940  2111  2111 W ConstraintSet: id unknown center_vertical_guideline
+10-06 20:18:27.940  2111  2111 W ConstraintSet: id unknown action_button_guideline
+10-06 20:18:27.940  2111  2111 W ConstraintSet: id unknown icon
+10-06 20:18:27.940  2111  2111 W ConstraintSet: id unknown media_seamless
+10-06 20:18:27.940  2111  2111 W ConstraintSet: id unknown media_action_barrier_start
+10-06 20:18:27.940  2111  2111 W ConstraintSet: id unknown media_action_barrier_end
+10-06 20:18:27.940  2111  2111 W ConstraintSet: id unknown media_action_barrier_top
+10-06 20:18:27.940  2111  2111 W ConstraintSet: id unknown remove_text
+10-06 20:18:27.940  2111  2111 W ConstraintSet: id unknown settings
+10-06 20:18:27.940  2111  2111 W ConstraintSet: id unknown dismiss
+10-06 20:18:27.940  2111  2111 W ConstraintSet: id unknown cancel
+10-06 20:18:27.955  2111  2111 W ConstraintSet: id unknown center_vertical_guideline
+10-06 20:18:27.955  2111  2111 W ConstraintSet: id unknown action_button_guideline
+10-06 20:18:27.955  2111  2111 W ConstraintSet: id unknown icon
+10-06 20:18:27.955  2111  2111 W ConstraintSet: id unknown media_seamless
+10-06 20:18:27.955  2111  2111 W ConstraintSet: id unknown media_action_barrier_start
+10-06 20:18:27.955  2111  2111 W ConstraintSet: id unknown media_action_barrier_end
+10-06 20:18:27.955  2111  2111 W ConstraintSet: id unknown media_action_barrier_top
+10-06 20:18:27.955  2111  2111 W ConstraintSet: id unknown remove_text
+10-06 20:18:27.955  2111  2111 W ConstraintSet: id unknown settings
+10-06 20:18:27.955  2111  2111 W ConstraintSet: id unknown dismiss
+10-06 20:18:27.955  2111  2111 W ConstraintSet: id unknown cancel
+10-06 20:18:27.991 27855 27891 D AudioFlinger: mixer(0xb40000730efe2030) throttle end: throttle time(51)
+10-06 20:18:28.132 21229 21313 I GaplessPlaybackManager: song auto complete , next song go gapless >> true
+10-06 20:18:28.385  2473  2473 D ledControlService: action = fiio.intent.action.SAMPLE_RATE_CHANGED
+10-06 20:18:28.386  2473  2473 D led_color_change_for_audio: currentSysMode:0 mCurrentFormat:0 mCurrentFormat:0
+10-06 20:18:28.386  2111  2111 D CustomStatusBarView: action is fiio.intent.action.SAMPLE_RATE_CHANGED
+10-06 20:18:28.387  2111  2111 D CustomStatusBarView: action is fiio.intent.action.SAMPLE_RATE_CHANGED
+10-06 20:18:28.433 21229 21229 V xyz     : 关闭计时器，timer=java.util.Timer@aea6992
+10-06 20:18:28.433 21229 21313 I ChildThread: Out While ...
+10-06 20:18:28.433 21229 21229 I GaplessPlaybackManager: song auto complete , next song go gapless >> true
+10-06 20:18:28.433 21229 21229 I MediaPlayerService: onCompletion: endToStop = false : timeoffstate = false playmode:2
+10-06 20:18:28.433 21229 21229 I FiioMediaPlayer: stayAwake: release >>
+10-06 20:18:28.434 21229 10221 I MediaPlayerService: PLAYPLAYFLAG:4songid:80
+10-06 20:18:28.434 21229 10221 I MediaPlayerService: play: playAvaiable : true finishRunnable : true
+10-06 20:18:28.435 21229 21229 I GaplessPlaybackManager: song auto complete , next song go gapless >> false
+10-06 20:18:28.435 21229 21229 I PlayBackManager: FiiOMusic >>> requireAudioFocus , currentAudioFocus : -1
+10-06 20:18:28.435 21229 21343 D MediaPlayerService: [DEBUG] open:  SONGiD:80 playerflay:4/storage/emulated/0/Music/ALLTODSD/1k_30dBFS.flac
+10-06 20:18:28.436  1878  2068 I MediaFocusControl: requestAudioFocus() from uid/pid 10058/21229 AA=USAGE_MEDIA/CONTENT_TYPE_UNKNOWN clientId=android.media.AudioManager@4e57f9fcom.fiio.music.service.PlayBackManager$AudioFocusCallback@693f8ec callingPack=com.fiio.music req=1 flags=0x2 sdk=35
+10-06 20:18:28.437 21229 21229 I PlayBackManager: requireAudioFocus playingsong : Song{song_name='1k_30dBFS', song_file_path='/storage/emulated/0/Music/ALLTODSD/1k_30dBFS.flac', song_file_name='1k_30dBFS.flac', song_track=0}
+10-06 20:18:28.437 21229 21229 I PlayBackManager: requireAudioFocus result : 1
+10-06 20:18:28.437 21229 21343 I MediaPlayerService: [ROUTE_DIAG] checkRoute: systemRoute=Normal, deviceRoute=Normal, isUsbAudio=false, isUsbOutput=false, usbOutputOneself=true, usbOutputType=1
+10-06 20:18:28.438 21229 21343 E IConfig : setupMqa: unsupport sampleRate
+10-06 20:18:28.438 21229 21343 I FiioMediaPlayer: close Handle - 1 succes : 0
+10-06 20:18:28.438 21229 21343 I AudioWaves: stop: STATE_RUNNING
+10-06 20:18:28.438 21229 21343 I AudioWaves: queue size when stop ?? 19
+10-06 20:18:28.438 21229 21343 I FiioMediaPlayer: release audio track --2
+10-06 20:18:28.438 21229 21343 D AudioTrack: AudioTrack stop
+10-06 20:18:28.438 21229 21343 D AudioTrack: stop(54): called with 74752 frames delivered
+10-06 20:18:28.439 21229 21343 D AudioTrack: AudioTrack stop
+10-06 20:18:28.439 21229 21343 D AudioTrack: AudioTrack release
+10-06 20:18:28.439 21229 21343 D AudioTrack: AudioTrack stop
+10-06 20:18:28.440 21229 21343 I MediaPlayerService: run: mFiioMediaPlayer == null ? false
+10-06 20:18:28.440 21229 21343 E MediaPlayerService: run: playingSong ID = 80 : song.getSong_encoding_rate() = 24
+10-06 20:18:28.440 21229 21343 I FiioMediaPlayer: setDataSource: PlayerConfig{originSampleRate=192000, bitDepth=24, channels=2, suffix='FLAC', audioDataFormat=22, configSampleRate=192000, tracnChannel=12, decoderFormat=0, isDsd=false, isDst=false, needSrc=false, isMQA=false, needSystemNativeMqa=false, song=Song{song_name='1k_30dBFS', song_file_path='/storage/emulated/0/Music/ALLTODSD/1k_30dBFS.flac', song_file_name='1k_30dBFS.flac', song_track=0}, songPath='/storage/emulated/0/Music/ALLTODSD/1k_30dBFS.flac', config=com.example.root.checkappmusic.config.DPAConfig@ae59f63}
+10-06 20:18:28.440 21229 21343 I FiioMediaPlayer: setDataSource: isMQA : false
+10-06 20:18:28.440 21229 21343 I FiioMediaPlayer: FiiOMediaPlayer creatAudioTrack
+10-06 20:18:28.440 21229 21343 I FiioMediaPlayer: minBufferSize - 131072
+10-06 20:18:28.440 21229 21343 I FiioMediaPlayer: creatAudioTrack: sample : 192000, BufferSize : 131072
+10-06 20:18:28.440 21229 21343 I FiioMediaPlayer: isUseUsbOutput : false
+10-06 20:18:28.440 21229 21343 D AudioTrack: set(): streamType -1, sampleRate 192000, format 0x3, channelMask 0x3, frameCount 16384, flags #0, notificationFrames 0, sessionId 0, transferType 3, uid -1, pid -1 lastMode 0
+10-06 20:18:28.441 21229 21343 D AudioTrack: set() AudioTrack for Current!
+10-06 20:18:28.442 21229 21343 D AudioTrack: set(): check streamType 3, sampleRate 192000, format 0x3, channelMask 0x3, frameCount 16384, flags #8 cur_mode 0 mSampleRate 192000 mFormat 0x3 AUDIO_FORMAT_DSD_32_BIT 0x1a000002
+10-06 20:18:28.443 27856 27949 D AHAL: FM: fm_get_parameters: 232: enter
+10-06 20:18:28.443 27856 27949 D AHAL: FM: fm_get_parameters: 239: exit
+10-06 20:18:28.444 27855 27953 D AudioFlinger: createTrack:updateParams = 1 sample_rate=192000 format=3 modeChange=0
+10-06 20:18:28.444 27855 27953 E AudioFlinger: createTrack : match params input.config.sample_rate 192000 input.config.format 3
+10-06 20:18:28.444 27855 27953 D AudioFlinger: createTrack_l(): requested flags (00000008) and output flags (00000008)
+10-06 20:18:28.445 27855 27953 D AudioSystem: calculateMinFrameCount afLatency 109  afFrameCount 3840  afSampleRate 192000  sampleRate 192000  speed 1.000000  minBufCount: 5
+10-06 20:18:28.445 27855 27953 D AudioFlinger: Client defaulted notificationFrames to 9605 for frameCount 19210
+10-06 20:18:28.446 27855 27953 D AF::TrackHandle: OpPlayAudio: track:78 usage:1 not muted
+10-06 20:18:28.447 27856 27949 D AudioStream: astream_out_get_parameters: 1039: enter
+10-06 20:18:28.447 27856 27949 D AudioStream: astream_out_get_parameters: 1061: keys: is_direct_pcm_track
+10-06 20:18:28.447 27856 27949 D AudioStream: astream_out_get_parameters: 1100: exit: returns - is_direct_pcm_track=false
+10-06 20:18:28.448 21229 21343 W AudioTrack: Use of stream types is deprecated for operations other than volume control
+10-06 20:18:28.448 21229 21343 W AudioTrack: See the documentation of AudioTrack() for what to use instead with android.media.AudioAttributes to qualify your playback use case
+10-06 20:18:28.448 21229 21343 I AudioWaves: setAudioParameter: state : STATE_STOP
+10-06 20:18:28.448 21229 21343 I FiioMediaPlayer: buffSize - 131072
+10-06 20:18:28.448 21229 21343 I MediaPlayerService: creatAudioTrack cost - 8 ms
+10-06 20:18:28.448 21229 21343 D sin     : init fade io : sampleRate : 192000 , fade Size : 1536000 ,
+10-06 20:18:28.449 21229 21343 W FiioMediaPlayer: open: support = true
+10-06 20:18:28.450 21229 21343 D WzLogJni: resample:1 sampleFloatToInt:0 resampleDesRate:192000
+10-06 20:18:28.451 21229 21343 D WzLogJni: zhyCodec OaPen xxx at=200 ret=2
+10-06 20:18:28.451 21229 21343 I FiioMediaPlayer: openAudio : /storage/emulated/0/Music/ALLTODSD/1k_30dBFS.flac,
+10-06 20:18:28.451 21229 21343 I FiioMediaPlayer:  openMode :  suffix:FLAC sample:0 isMqa:false, ret : 2
+10-06 20:18:28.451 21229 21343 I FiioMediaPlayer: open Hanlde - 2 open Mode : 
+10-06 20:18:28.451 21229 21343 I sin     : open cost time - 3
+10-06 20:18:28.451 21229 21343 I FiioMediaPlayer: FiiOMediaPlayer prepareToPlay
+10-06 20:18:28.451 21229 21343 V xyz     : 关闭计时器，timer=null
+10-06 20:18:28.451 21229 21343 I FiioMediaPlayer: setReplayGain: 0.0
+10-06 20:18:28.451 21229 21343 I MediaPlayerService: run: isFirst : false, needPause : false
+10-06 20:18:28.452 21229 21343 I FiioMediaPlayer: stayAwake: acquire >>
+10-06 20:18:28.453 21229 21343 I FiioMediaPlayer: FiioMediaPlayer cost - 1 ms
+10-06 20:18:28.453 21229 21343 E AudioSystem-JNI: android_media_AudioSystem_setCodecParam 100 0 192000 0
+10-06 20:18:28.453 27855 27953 D AudioFlinger: AudioFlinger::setCodecParam 100 0 192000 0 
+10-06 20:18:28.453 27856 27949 D fiiodevice: fiio_adev_set_codec_param, type:100 param1:0 param2:192000 param3:0
+10-06 20:18:28.453 21229 21343 I FiioMediaPlayer: creatAudioTrack setCodecParam Ret : 0
+10-06 20:18:28.453 21229 21313 I ChildThread: Going to Play...
+10-06 20:18:28.453 21229 21313 I FiioMediaPlayer: 接收到 Play 广播..开始准备 write。。。
+10-06 20:18:28.453 21229 21313 I ChildThread: Before While...
+10-06 20:18:28.454 21229 21343 I MemoryDBManager: updateMemoryList: isLocal = false
+10-06 20:18:28.455 21229 21313 D AudioTrack: start:set to pcm mode!
+10-06 20:18:28.456 21229 21313 D AudioTrack: start(55): prior state:STATE_STOPPED lastMode 0 curMode 0
+10-06 20:18:28.456 21229 21229 D MediaPlayerService: handleMessage:0
+10-06 20:18:28.456 21229 21229 D MediaPlayerService: handleMessage:6
+10-06 20:18:28.456 21229 21313 D AudioTrack: config_audio_params:mSampleRate=192000 mFormat=3 check AudioFlinger sampleRate=192000 format=3 p2d=0
+10-06 20:18:28.456 21229 21313 D AudioTrack: config_audio_params:mSampleRate=192000 mFormat=3 check AudioFlinger sampleRate=192000 format=3 p2d=0 updateParams=0 isOutputDeviceChange=0 isMQA=0
+10-06 20:18:28.459 27855 27873 W AudioFlinger: The package name(android) provided does not correspond to the uid 1041
+10-06 20:18:28.461 27856 27949 I EffectsFactory: EffectCreate() create_effect
+10-06 20:18:28.461 21229 21343 I MediaPlayerService: updateMemoryPlayfinish:80:true
+10-06 20:18:28.463 21229 21313 I FiioMediaPlayer: minBufferSize - 131072
+10-06 20:18:28.463 21229 21313 I FiioMediaPlayer: mute : 131072 start
+10-06 20:18:28.463 21229 21313 I FiioMediaPlayer: mute : 131072 end
+10-06 20:18:28.463 21229 21313 E FiioMediaPlayer: ctrlTimer..0
+10-06 20:18:28.463 21229 21313 W xyz     : startTimer timer_couting=30000
+10-06 20:18:28.463 21229 21313 D WzLogJni: len = -1
+10-06 20:18:28.468 21229 21343 I MediaPlayerService: updateSongHist ----- succes : true
+10-06 20:18:28.474 21229 21229 I MediaPlayerService: updatePlayBackState: state : 3
+10-06 20:18:28.474 21229 21229 I MediaPlayerService: updatePlayBackState: current : 0
+10-06 20:18:28.476 21229 21229 I NavigationActivity: onReceive: BROADCASTRECEVIER_ACTON update : update music navobser:[LocalMusicFragment{5c05d4a} (e7182c78-0646-43a9-a2d2-f99ada58957b id=0x7f090a59 tag=android:switcher:2131298905:0), PlaylistFragment{1423e3} (6444059c-3d5a-45de-9177-64019b71c499 id=0x7f090a59 tag=android:switcher:2131298905:1), LanMainFragment{55f81ef} (4b8bdfdb-001f-4fe6-a244-3eac923d3906 id=0x7f090a59 tag=android:switcher:2131298905:2), SettingMenuFragment{11b54fc} (db2a9564-65a6-484b-94af-fc08e97213ec id=0x7f090a59 tag=android:switcher:2131298905:3)]
+10-06 20:18:28.477 21229 21229 I BaseTabFm: notifyPlayStateFALSE:localmusic_allmusic
+10-06 20:18:28.477 21229 21229 I BaseTabFm: notifyPlayStateFALSE:localmusic_artist
+10-06 20:18:28.477 21229 21229 I BaseTabFm: notifyPlayStateFALSE:localmusic_album
+10-06 20:18:28.477 21229 21229 I BaseTabFm: notifyPlayStateFALSE:localmusic_style
+10-06 20:18:28.477 21229 21229 I BaseTabFm: notifyPlayStateFALSE:localmusic_folder
+10-06 20:18:28.477 21229 21229 I BaseTabFm: notifyPlayStateFALSE:localmusic_year
+10-06 20:18:28.477 21229 21229 I BaseTabFm: notifyPlayStateFALSE:localmusic_sample
+10-06 20:18:28.477 21229 21229 I BaseTabFm: notifyPlayStateFALSE:localmusic_format
+10-06 20:18:28.477 21229 21229 I BaseTabFm: notifyPlayStateFALSE:localmusic_composer
+10-06 20:18:28.477 21229 21229 I BaseTabFm: notifyPlayStateFALSE:playlist_mymlove
+10-06 20:18:28.477 21229 21229 I BaseTabFm: notifyPlayStateFALSE:playlist_playlist
+10-06 20:18:28.477 21229 21229 I BaseTabFm: notifyPlayStateFALSE:playlist_recentplay
+10-06 20:18:28.477 21229 21229 I BaseTabFm: notifyPlayStateFALSE:playlist_oftenplay
+10-06 20:18:28.477 21229 21229 I BaseTabFm: notifyPlayStateFALSE:playlist_recentadd
+10-06 20:18:28.477 21229 21229 I BaseTabFm: notifyActionUpdate
+10-06 20:18:28.477 21229 21229 I BaseTabFm: notifyActionUpdateFALSE
+10-06 20:18:28.477 21229 21229 I BaseTabFm: notifyActionUpdate
+10-06 20:18:28.477 21229 21229 I BaseTabFm: notifyActionUpdateFALSE
+10-06 20:18:28.478 21229 21229 D BottomAdapter: setDataList: false isOnMainThread : true
+10-06 20:18:28.479 21229 21229 I BaseBrowserModel: calculatePos: playingSong : Song{song_name='1k_30dBFS', song_file_path='/storage/emulated/0/Music/ALLTODSD/1k_30dBFS.flac', song_file_name='1k_30dBFS.flac', song_track=0}, state : 0
+10-06 20:18:28.482 21229 21229 I IAppWidgetProvider: onReceive: Song{song_name='1k_30dBFS', song_file_path='/storage/emulated/0/Music/ALLTODSD/1k_30dBFS.flac', song_file_name='1k_30dBFS.flac', song_track=0} isReset : false
+10-06 20:18:28.487  2221  2221 I FiioNotificationService: onPlaybackStateChangedPlaying:PlaybackState {state=3, position=0, buffered position=0, speed=1.0, updated=71655285, actions=895, custom actions=[], active item id=-1, error=null} title:1k_30dBFS packageName:com.fiio.music
+10-06 20:18:28.487  2221  2221 I FiioNotificationService: onPlaybackStateChangedPlayingother:PlaybackState {state=3, position=0, buffered position=0, speed=1.0, updated=71655285, actions=895, custom actions=[], active item id=-1, error=null}
+10-06 20:18:28.487  1878  2068 E ActivityManager: Sending non-protected broadcast com.android.systemui.action.FIIO_CHANGED_PLAYBACK_STATE from system 2221:com.fiio.devicevendor/1000 pkg com.fiio.devicevendor
+10-06 20:18:28.487  1878  2068 E ActivityManager: java.lang.Throwable
+10-06 20:18:28.487  1878  2068 E ActivityManager: 	at com.android.server.am.ActivityManagerService.checkBroadcastFromSystem(ActivityManagerService.java:13735)
+10-06 20:18:28.487  1878  2068 E ActivityManager: 	at com.android.server.am.ActivityManagerService.broadcastIntentLocked(ActivityManagerService.java:14457)
+10-06 20:18:28.487  1878  2068 E ActivityManager: 	at com.android.server.am.ActivityManagerService.broadcastIntentLocked(ActivityManagerService.java:13753)
+10-06 20:18:28.487  1878  2068 E ActivityManager: 	at com.android.server.am.ActivityManagerService.broadcastIntentWithFeature(ActivityManagerService.java:14631)
+10-06 20:18:28.487  1878  2068 E ActivityManager: 	at android.app.IActivityManager$Stub.onTransact(IActivityManager.java:2296)
+10-06 20:18:28.487  1878  2068 E ActivityManager: 	at com.android.server.am.ActivityManagerService.onTransact(ActivityManagerService.java:2656)
+10-06 20:18:28.487  1878  2068 E ActivityManager: 	at android.os.Binder.execTransactInternal(Binder.java:1280)
+10-06 20:18:28.487  1878  2068 E ActivityManager: 	at android.os.Binder.execTransact(Binder.java:1244)
+10-06 20:18:28.489 21229 21229 I BaseAdapter: setCurPlayingPos:5:5true
+10-06 20:18:28.489 21229 21229 I LocateHelper: needDisplayLocateButton: currentPos : 5 minPos : 0 maxPos : 6
+10-06 20:18:28.489 21229 21229 I IAppWidgetProvider: LOADCover
+10-06 20:18:28.522 21229 21229 I IAppWidgetProvider: onLoadFailed
+10-06 20:18:28.523  2221  2221 D FiioNotificationService: musicTitle:1k_30dBFS:1k_30dBFS
+10-06 20:18:28.532  2221  2221 D FiioNotificationService: onMetadataChangedPackageName:com.fiio.music
+10-06 20:18:28.573 27856 27863 E ACDB    : AcdbComputeDeltaCKV:5762 Error[19]: No calibration data can be found. There is no difference between CKV[new] and CKV[old].
+10-06 20:18:28.573 27856 27863 E ACDB    : AcdbCmdGetSubgraphCalDataNonPersist:5964 Error[19]: Failed to get the delta CKV
+10-06 20:18:28.573 27856 27863 I gsl     : gsl_graph_send_persist_cal:863 Skipping persist cal for SG_ID -1342177278: already started
+10-06 20:18:28.573 27856 27863 I gsl     : gsl_graph_send_persist_cal:863 Skipping persist cal for SG_ID -1342177272: already started
+10-06 20:18:28.573 27856 27863 I gsl     : gsl_graph_send_persist_cal:863 Skipping persist cal for SG_ID -1342177252: already started
+10-06 20:18:28.573 27856 27863 I gsl     : gsl_graph_send_persist_cal:863 Skipping persist cal for SG_ID -1342177279: already started
+10-06 20:18:28.697  2111  2111 W ConstraintSet: id unknown center_vertical_guideline
+10-06 20:18:28.697  2111  2111 W ConstraintSet: id unknown action_button_guideline
+10-06 20:18:28.697  2111  2111 W ConstraintSet: id unknown icon
+10-06 20:18:28.697  2111  2111 W ConstraintSet: id unknown media_seamless
+10-06 20:18:28.697  2111  2111 W ConstraintSet: id unknown media_action_barrier_start
+10-06 20:18:28.697  2111  2111 W ConstraintSet: id unknown media_action_barrier_end
+10-06 20:18:28.697  2111  2111 W ConstraintSet: id unknown media_action_barrier_top
+10-06 20:18:28.697  2111  2111 W ConstraintSet: id unknown remove_text
+10-06 20:18:28.697  2111  2111 W ConstraintSet: id unknown settings
+10-06 20:18:28.697  2111  2111 W ConstraintSet: id unknown dismiss
+10-06 20:18:28.697  2111  2111 W ConstraintSet: id unknown cancel
+10-06 20:18:28.711  2111  2111 W ConstraintSet: id unknown center_vertical_guideline
+10-06 20:18:28.711  2111  2111 W ConstraintSet: id unknown action_button_guideline
+10-06 20:18:28.711  2111  2111 W ConstraintSet: id unknown icon
+10-06 20:18:28.711  2111  2111 W ConstraintSet: id unknown media_seamless
+10-06 20:18:28.711  2111  2111 W ConstraintSet: id unknown media_action_barrier_start
+10-06 20:18:28.711  2111  2111 W ConstraintSet: id unknown media_action_barrier_end
+10-06 20:18:28.711  2111  2111 W ConstraintSet: id unknown media_action_barrier_top
+10-06 20:18:28.711  2111  2111 W ConstraintSet: id unknown remove_text
+10-06 20:18:28.711  2111  2111 W ConstraintSet: id unknown settings
+10-06 20:18:28.711  2111  2111 W ConstraintSet: id unknown dismiss
+10-06 20:18:28.712  2111  2111 W ConstraintSet: id unknown cancel
+10-06 20:18:28.756  2111  2111 W ConstraintSet: id unknown center_vertical_guideline
+10-06 20:18:28.756  2111  2111 W ConstraintSet: id unknown action_button_guideline
+10-06 20:18:28.756  2111  2111 W ConstraintSet: id unknown icon
+10-06 20:18:28.756  2111  2111 W ConstraintSet: id unknown media_seamless
+10-06 20:18:28.756  2111  2111 W ConstraintSet: id unknown media_action_barrier_start
+10-06 20:18:28.756  2111  2111 W ConstraintSet: id unknown media_action_barrier_end
+10-06 20:18:28.756  2111  2111 W ConstraintSet: id unknown media_action_barrier_top
+10-06 20:18:28.756  2111  2111 W ConstraintSet: id unknown remove_text
+10-06 20:18:28.756  2111  2111 W ConstraintSet: id unknown settings
+10-06 20:18:28.756  2111  2111 W ConstraintSet: id unknown dismiss
+10-06 20:18:28.756  2111  2111 W ConstraintSet: id unknown cancel
+10-06 20:18:28.768  2111  2111 W ConstraintSet: id unknown center_vertical_guideline
+10-06 20:18:28.768  2111  2111 W ConstraintSet: id unknown action_button_guideline
+10-06 20:18:28.768  2111  2111 W ConstraintSet: id unknown icon
+10-06 20:18:28.768  2111  2111 W ConstraintSet: id unknown media_seamless
+10-06 20:18:28.768  2111  2111 W ConstraintSet: id unknown media_action_barrier_start
+10-06 20:18:28.768  2111  2111 W ConstraintSet: id unknown media_action_barrier_end
+10-06 20:18:28.768  2111  2111 W ConstraintSet: id unknown media_action_barrier_top
+10-06 20:18:28.769  2111  2111 W ConstraintSet: id unknown remove_text
+10-06 20:18:28.769  2111  2111 W ConstraintSet: id unknown settings
+10-06 20:18:28.769  2111  2111 W ConstraintSet: id unknown dismiss
+10-06 20:18:28.769  2111  2111 W ConstraintSet: id unknown cancel
+10-06 20:18:28.803  2111  2111 W ConstraintSet: id unknown center_vertical_guideline
+10-06 20:18:28.803  2111  2111 W ConstraintSet: id unknown action_button_guideline
+10-06 20:18:28.803  2111  2111 W ConstraintSet: id unknown icon
+10-06 20:18:28.803  2111  2111 W ConstraintSet: id unknown media_seamless
+10-06 20:18:28.803  2111  2111 W ConstraintSet: id unknown media_action_barrier_start
+10-06 20:18:28.803  2111  2111 W ConstraintSet: id unknown media_action_barrier_end
+10-06 20:18:28.803  2111  2111 W ConstraintSet: id unknown media_action_barrier_top
+10-06 20:18:28.803  2111  2111 W ConstraintSet: id unknown remove_text
+10-06 20:18:28.803  2111  2111 W ConstraintSet: id unknown settings
+10-06 20:18:28.803  2111  2111 W ConstraintSet: id unknown dismiss
+10-06 20:18:28.803  2111  2111 W ConstraintSet: id unknown cancel
+10-06 20:18:28.826  2111  2111 W ConstraintSet: id unknown center_vertical_guideline
+10-06 20:18:28.826  2111  2111 W ConstraintSet: id unknown action_button_guideline
+10-06 20:18:28.826  2111  2111 W ConstraintSet: id unknown icon
+10-06 20:18:28.826  2111  2111 W ConstraintSet: id unknown media_seamless
+10-06 20:18:28.826  2111  2111 W ConstraintSet: id unknown media_action_barrier_start
+10-06 20:18:28.826  2111  2111 W ConstraintSet: id unknown media_action_barrier_end
+10-06 20:18:28.826  2111  2111 W ConstraintSet: id unknown media_action_barrier_top
+10-06 20:18:28.826  2111  2111 W ConstraintSet: id unknown remove_text
+10-06 20:18:28.826  2111  2111 W ConstraintSet: id unknown settings
+10-06 20:18:28.826  2111  2111 W ConstraintSet: id unknown dismiss
+10-06 20:18:28.826  2111  2111 W ConstraintSet: id unknown cancel
+10-06 20:18:29.346  3367 23051 D TrafficStats: tagSocket(84) with statsTag=0x30005500, statsUid=-1
+10-06 20:18:30.423 14947 28297 D TrafficStats: tagSocket(77) with statsTag=0x8003, statsUid=-1

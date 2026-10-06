@@ -1,0 +1,20 @@
+10-06 21:22:38.862 D/fiioaudio(27856): match_audio_hardware_params: mode PCMTODSD srcRate 192000 srcFormat 3 halFormat 3 srcCh 2 dstRate 88200 dstFormat 436207618 frameSize 8 halRate 88200
+10-06 21:22:38.862 D/fiioaudio(27856): start_config_params: mode PCMTODSD tDstFormat 436207618 hwFormat 436207618 tDstRate 88200 hwRate 88200 tHalRate 88200 tHalFormat 3 lastHalFormat 3 lastRate 88200
+10-06 21:22:38.895 D/fiioaudio(27856): match_audio_process_mode: current p2d is enable
+10-06 21:22:38.895 D/fiioaudio(27856): match_audio_hardware_params: mode PCMTODSD srcRate 88200 srcFormat 3 halFormat 3 srcCh 2 dstRate 88200 dstFormat 436207618 frameSize 8 halRate 88200
+10-06 21:22:38.895 D/fiioaudio(27856): start_config_params: mode PCMTODSD tDstFormat 436207618 hwFormat 436207618 tDstRate 88200 hwRate 88200 tHalRate 88200 tHalFormat 3 lastHalFormat 3 lastRate 88200
+10-06 21:22:38.951 D/fiioaudio(27856): match_audio_process_mode: current p2d is enable
+10-06 21:22:38.951 D/fiioaudio(27856): match_audio_hardware_params: mode PCMTODSD srcRate 192000 srcFormat 3 halFormat 3 srcCh 2 dstRate 88200 dstFormat 436207618 frameSize 8 halRate 88200
+10-06 21:22:38.951 D/fiioaudio(27856): start_config_params: mode PCMTODSD tDstFormat 436207618 hwFormat 436207618 tDstRate 88200 hwRate 88200 tHalRate 88200 tHalFormat 3 lastHalFormat 3 lastRate 88200
+10-06 21:22:38.996 D/fiioaudio(27856): match_audio_process_mode: current p2d is enable
+10-06 21:22:38.996 D/fiioaudio(27856): match_audio_hardware_params: mode PCMTODSD srcRate 192000 srcFormat 3 halFormat 3 srcCh 2 dstRate 88200 dstFormat 436207618 frameSize 8 halRate 88200
+10-06 21:22:38.996 D/fiioaudio(27856): start_config_params: mode PCMTODSD tDstFormat 436207618 hwFormat 436207618 tDstRate 88200 hwRate 88200 tHalRate 88200 tHalFormat 3 lastHalFormat 3 lastRate 88200
+10-06 21:22:39.037 D/fiioaudio(27856): match_audio_process_mode: current p2d is enable
+10-06 21:22:39.037 D/fiioaudio(27856): match_audio_hardware_params: mode PCMTODSD srcRate 88200 srcFormat 3 halFormat 3 srcCh 2 dstRate 88200 dstFormat 436207618 frameSize 8 halRate 88200
+10-06 21:22:39.037 D/fiioaudio(27856): start_config_params: mode PCMTODSD tDstFormat 436207618 hwFormat 436207618 tDstRate 88200 hwRate 88200 tHalRate 88200 tHalFormat 3 lastHalFormat 3 lastRate 88200
+10-06 21:22:39.078 D/fiioaudio(27856): match_audio_process_mode: current p2d is enable
+10-06 21:22:39.078 D/fiioaudio(27856): match_audio_hardware_params: mode PCMTODSD srcRate 192000 srcFormat 3 halFormat 3 srcCh 2 dstRate 88200 dstFormat 436207618 frameSize 8 halRate 88200
+10-06 21:22:39.078 D/fiioaudio(27856): start_config_params: mode PCMTODSD tDstFormat 436207618 hwFormat 436207618 tDstRate 88200 hwRate 88200 tHalRate 88200 tHalFormat 3 lastHalFormat 3 lastRate 88200
+10-06 21:22:39.109 D/fiioaudio(27856): match_audio_process_mode: current p2d is enable
+10-06 21:22:39.109 D/fiioaudio(27856): match_audio_hardware_params: mode PCMTODSD srcRate 88200 srcFormat 3 halFormat 3 srcCh 2 dstRate 88200 dstFormat 436207618 frameSize 8 halRate 88200
+10-06 21:22:39.109 D/fiioaudio(27856): start_config_params: mode PCMTODSD tDstFormat 436207618 hwFormat 436207618 tDstRate 88200 hwRate 88200 tHalRate 88200 tHalFormat 3 lastHalFormat 3 lastRate 88200

@@ -1,0 +1,43 @@
+{
+ "kind": "asym",
+ "mode": 2,
+ "arg6": 0,
+ "w3": 32,
+ "w2": 1024,
+ "nframes": 128,
+ "L_first8": [
+  0,
+  506952113,
+  1013904226,
+  1520856339,
+  2027808452,
+  387276917,
+  894229030,
+  1401181143
+ ],
+ "R_first8": [
+  372641646,
+  1416165883,
+  362981460,
+  1273305633,
+  165663922,
+  1326548751,
+  222851480,
+  1115824245
+ ],
+ "packer_hits": 1,
+ "store_hits": 256,
+ "retval": 1024,
+ "err": "Unhandled CPU exception (UC_ERR_EXCEPTION) pc=0x1f000",
+ "n_out": 1024,
+ "sha_input": "6d5d1e59b145ebc0be78da4365030293284edd9c8ff928604540fe1a5cd43cf3",
+ "sha_A": "cdc2df30025a19335a3b47f27d5c16191356d779305f0c75cbb5c52360dcd2bb",
+ "sha_B": "a79d11e91574662b5a5a7e2cd68b22bbd6e01a4eba3d23f323e12f30a90eab27",
+ "sha_packed": "7a4063e64a4420d27c1b2bfee4bf9f052a5d22d7f2ea4db84c2cf4e349cafae6",
+ "density_A": 0.6238,
+ "density_B": 0.6238,
+ "bitdens_packed": 0.6238,
+ "density_PA": 0.6238,
+ "density_PB": 0.6238,
+ "packed_head": "96 96 69 9a 96 ac 69 b5 96 6a a6 d6 cb d5 5a eb 75 6e 5b d6 67 b5 57 99 56 69 dd ab 6d 57 ba 6b"
+}

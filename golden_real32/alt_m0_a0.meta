@@ -1,0 +1,43 @@
+{
+ "kind": "alt",
+ "mode": 0,
+ "arg6": 0,
+ "w3": 32,
+ "w2": 1024,
+ "nframes": 128,
+ "L_first8": [
+  805306368,
+  -805306368,
+  805306368,
+  -805306368,
+  805306368,
+  -805306368,
+  805306368,
+  -805306368
+ ],
+ "R_first8": [
+  -268435456,
+  536870912,
+  -268435456,
+  536870912,
+  -268435456,
+  536870912,
+  -268435456,
+  536870912
+ ],
+ "packer_hits": 1,
+ "store_hits": 256,
+ "retval": 1024,
+ "err": "Unhandled CPU exception (UC_ERR_EXCEPTION) pc=0x1f000",
+ "n_out": 1024,
+ "sha_input": "e78aeceefd0d91e4e9a9f90b7f1f0e9a01e5bb118bc40e6c7bbe6633167e0cda",
+ "sha_A": "b9e161b6d4ffdd3650cbacaec25a182cdafb8f20d45ec690889bacc384a1ae70",
+ "sha_B": "bd3e31141967661678ff728b2ede8aa83b56121970ef842587e604b2c6b6f447",
+ "sha_packed": "fb8287ac31697bac797cfdc497ff118296a11311e8e2de3c1c6cf4a7ffd204a1",
+ "density_A": 0.5005,
+ "density_B": 0.5154,
+ "bitdens_packed": 0.5079,
+ "density_PA": 0.5005,
+ "density_PB": 0.5154,
+ "packed_head": "96 69 aa 66 d5 4d ab 4c ab ca 55 6a 93 6d 25 4e 24 ab 99 6a 6a 6a bb a4 6a a9 d6 6a 69 aa 50 d5"
+}
