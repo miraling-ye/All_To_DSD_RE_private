@@ -1,14 +1,22 @@
-All To DSD RE archive (private)
+All To DSD Core: FLAC/WAV -> DSF converter (JM21 All-To-DSD chain)
 
-Complete reverse-engineering archive for the FiiO JM21 "All To DSD"
-feature: full methodology document (97 sections), C++ production source,
-Unicorn harnesses and analysis tooling, firmware-derived golden vectors
-(18 cases x 3 layers, byte-exact across firmware/Python/C++), runtime
-logcat evidence, and measurement scripts.
+Standalone Windows converter implementing the FiiO JM21 player's
+"All To DSD" digital processing chain. The chain was derived from the
+device firmware and verified against the real hardware:
 
-PRIVATE - contains firmware-derived analysis details. Do not publish.
+- 18 golden vectors x 3 layers (quantiser input / 1-bit intermediate /
+  packed stream / DSF DATA): byte-exact across three independent
+  implementations
+- long-input production run (20 s, 3446 DSD blocks) structurally verified
+- device analog-output spectrum experiment confirms the noise-shaping
+  signature predicted by the digital model
+- packed DSD64 stream accepted and correctly decoded by an independent
+  DSD DAC (CS43131)
 
-Fix: web drag&drop (invalid input.files assignment killed the drop handler). Server-side DSP untouched, GATE 5 re-verified.
+Usage and the verified parameter set are documented in README.md.
+Source code is not included in this repository at this time.
+
+Fix: web drag&drop could not add files (invalid input.files assignment); unsupported formats now show a visible error row.
 
 Fix: rollback the DSF bit-reverse that made all output noisy; fix --jm21 -r mapping (level=log2(o.L/64)); add GATE 2c guard. Verified clean on JM21 by the user.
 
@@ -20,16 +28,26 @@ Docs: clarify that --gain 0dB -d 0 applies to --jm21 only; the default -3 dB + 0
 
 Test: add GATE 5b — FIR-path byte-exact regression (the default FIR path had no coverage; --gain 0dB -d 0 is for --jm21 only).
 
-Test: ship GATE 5b (FIR-path byte-exact regression, 12 golden files) into the private archive.
-
 Web UI: add 4 parameter presets (listening / JM21 DSD64 / JM21 DSD256 / lowest distortion), each with a note explaining why that gain+dither combination.
 
 Feature: AIFF/W64/RF64 built-in loaders + ffmpeg fallback bridge (CreateProcessW, fixes CJK paths on Windows). AAC/M4A/MP3 now convertible.
+
+Docs: list supported input formats in Core README.
 
 Fix: --jm21 no longer forces planarBlocks (wrong pitch/speed/noise on device, 966 Hz vs 1000 Hz measured). Default output rate is now DSD256 in both web UI and CLI.
 
 Feature: -r 64/128 now emit a 24-bit WAV from the interpolation stage only (no 1-bit quantiser), verified zero quantisation noise; -r 256/512 keep the DSF path.
 
-Docs: clarify sec.116.4; gate5 pinned to -r 256.
+Docs: clarify sec.116.4; gate5 pinned to -r 256 now that low rates emit WAV.
 
 Docs: document --force-dsf (bypasses the WAV output for -r < 256) used by the regression gates.
+
+Fix: frontend accept/isAudio whitelist was never extended when the ffmpeg fallback landed, so M4A/MP3/AAC were rejected before the request was sent.
+
+Fix: decode failures now report ffmpeg's own first error line, and Apple Music FairPlay files (moov carrying sinf/schm/enca) are named as such instead of a bare "cannot decode".
+
+Fix: the web jm21 presets still forced a planar DSF layout that the CLI dropped in sec.115 (wrong pitch and speed on device, 966 Hz vs 1000 Hz measured).
+
+Fix: web API defaulted to DSD64 when no rate was given; now DSD256, matching the CLI.
+
+Feature: temp scratch directories (%TEMP%\flac2dsf-<pid>-<seq>) are now swept -- once at startup, then every 5 min -- removing only directories no live job is writing to and untouched for 60 min. A DSD256 render is ~1 GiB per song and nothing ever removed them; one afternoon of testing left 24 GiB across 145 directories.

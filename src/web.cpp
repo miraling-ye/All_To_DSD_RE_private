@@ -22,6 +22,7 @@
 #include <string>
 #include <vector>
 #include <map>
+#include <set>
 #include <mutex>
 #include <memory>
 #include <thread>
@@ -104,7 +105,7 @@ code{font-family:var(--mono);font-size:12px;background:var(--panel2);padding:1px
     <div class="big">拖入 FLAC / WAV，或点击选择</div>
     <div class="hint">可多选 &middot; 转换在本机完成，音频不会离开这台电脑</div>
   </div>
-  <input type="file" id="file" multiple accept=".flac,.wav,.wave" class="hide">
+  <input type="file" id="file" multiple accept=".flac,.wav,.wave,.aif,.aiff,.aifc,.w64,.rf64,.caf,.m4a,.mp4,.aac,.mp3,.ogg,.opus,.wma,.ape,.wv" class="hide">
 
   <div class="grid" style="margin-top:18px">
     <div><label>DSD 速率</label>
@@ -270,13 +271,13 @@ drop.addEventListener('drop',ev=>{
   if(good.length) addLocal(good);
   if(bad.length){
     bad.forEach(f=>jobs.push({name:f.name,size:f.size,st:'err',pct:0,
-                              msg:'不支持的格式（仅 FLAC / WAV）'}));
+                              msg:'不支持的格式（支持 FLAC/WAV/AIFF/W64/CAF/M4A/MP3/AAC/OGG/OPUS/WMA/APE/WV）'}));
     $('#res').classList.remove('hide'); render();
   }
   if(all.length) $('#go').disabled=false;
 });
 $('#file').addEventListener('change',e=>addLocal([...e.target.files]));
-function isAudio(f){ return /\.(flac|wav|wave)$/i.test(f.name); }
+function isAudio(f){ return /\.(flac|wav|wave|aif|aiff|aifc|w64|rf64|caf|m4a|mp4|aac|mp3|ogg|opus|wma|ape|wv)$/i.test(f.name); }
 
 function addLocal(files){
   if(!files.length) return;
@@ -384,6 +385,7 @@ $('#cancel').addEventListener('click',()=>{
 struct Job {
     std::string path;             // output .dsf on disk
     std::string downloadName;
+    std::string dir;              // %TEMP% scratch dir the janitor must not touch
     std::atomic<bool> cancel{false};
     std::mutex m;
     double progress = 0.0;
@@ -487,13 +489,85 @@ std::string tmpDir() {
     return ".\\";
 }
 
+// ---------------------------------------------------------------- janitor
+// Every uploaded track lands in %TEMP%\flac2dsf-<pid>-<seq>\ and is kept
+// there afterwards so the result can still be downloaded.  A DSD256 render of
+// one song is ~1 GiB next to the input, and nothing ever removed the directory,
+// so an afternoon of testing filled TEMP with 24 GiB across 145 leftovers.
+// Sweep anything that is neither in flight nor touched recently; the 60 min
+// floor is what makes a click on "下载 DSF" safe.
+std::mutex g_tmpM;
+std::set<std::string> g_tmpLive;            // dirs a live job is still writing
+
+static void removeTree(const std::string& dir) {
+    WIN32_FIND_DATAA fd;
+    HANDLE h = FindFirstFileA((dir + "\\*").c_str(), &fd);
+    if (h != INVALID_HANDLE_VALUE) {
+        do {
+            if (!std::strcmp(fd.cFileName, ".") || !std::strcmp(fd.cFileName, "..")) continue;
+            const std::string p = dir + "\\" + fd.cFileName;
+            if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) removeTree(p);
+            else {
+                SetFileAttributesA(p.c_str(), FILE_ATTRIBUTE_NORMAL);
+                DeleteFileA(p.c_str());
+            }
+        } while (FindNextFileA(h, &fd));
+        FindClose(h);
+    }
+    RemoveDirectoryA(dir.c_str());
+}
+
+static unsigned long long minutesNow() {
+    FILETIME ft;
+    GetSystemTimeAsFileTime(&ft);
+    ULARGE_INTEGER u;
+    u.LowPart = ft.dwLowDateTime;
+    u.HighPart = ft.dwHighDateTime;
+    return u.QuadPart / 600000000ULL;         // 100 ns ticks -> minutes
+}
+
+static void sweepTemp(unsigned long long staleMinutes) {
+    const std::string base = tmpDir();
+    WIN32_FIND_DATAA fd;
+    HANDLE h = FindFirstFileA((base + "flac2dsf-*").c_str(), &fd);
+    if (h == INVALID_HANDLE_VALUE) return;
+    std::vector<std::string> doomed;
+    do {
+        if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) continue;
+        const std::string dir = base + fd.cFileName;
+        {
+            std::lock_guard<std::mutex> lk(g_tmpM);
+            if (g_tmpLive.count(dir)) continue;
+        }
+        WIN32_FILE_ATTRIBUTE_DATA fa;
+        if (!GetFileAttributesExA(dir.c_str(), GetFileExInfoStandard, &fa)) continue;
+        ULARGE_INTEGER u;
+        u.LowPart = fa.ftLastWriteTime.dwLowDateTime;
+        u.HighPart = fa.ftLastWriteTime.dwHighDateTime;
+        if (minutesNow() - u.QuadPart / 600000000ULL > staleMinutes) doomed.push_back(dir);
+    } while (FindNextFileA(h, &fd));
+    FindClose(h);
+    for (const std::string& d : doomed) {
+        removeTree(d);
+        std::printf("   swept %s\n", d.c_str());
+    }
+    if (!doomed.empty()) std::fflush(stdout);
+}
+
+static void janitorThread() {
+    for (;;) {
+        ::Sleep(5 * 60 * 1000);
+        sweepTemp(60);
+    }
+}
+
 Options optsFromQuery(const std::map<std::string, std::string>& q) {
     Options o;
     auto num = [&](const char* k, double def) {
         auto it = q.find(k);
         return it == q.end() || it->second.empty() ? def : std::atof(it->second.c_str());
     };
-    o.L = (int)num("r", 64);
+    o.L = (int)num("r", 256);
     o.shaperOrder = (int)num("s", 4);
     o.taps = (int)num("t", 16);
     o.leak = num("l", 0.60);
@@ -509,8 +583,12 @@ Options optsFromQuery(const std::map<std::string, std::string>& q) {
     o.arg6 = (int)num("ar", 0.0);
     if (o.jm21Mode < 0 || o.jm21Mode > 2) o.jm21Mode = 0;
     if (o.arg6 < 0 || o.arg6 > 16) o.arg6 = 0;
-    if (o.jm21) o.planarBlocks = true;   // same as CLI --jm21
-    if (o.L != 64 && o.L != 128 && o.L != 256 && o.L != 512) o.L = 64;
+    // Do NOT force planarBlocks for --jm21 here: the packed stream is already
+    // [A][B] byte-interleaved in firmware wire order, so forcing planar made
+    // the JM21 presets play at the wrong pitch and speed with noise
+    // (measured 966 Hz instead of 1000 Hz on a 1 kHz tone, RE doc sec.114).
+    // The CLI stopped doing this in sec.115; this path had been left behind.
+    if (o.L != 64 && o.L != 128 && o.L != 256 && o.L != 512) o.L = 256;
     if (o.shaperOrder < 1 || o.shaperOrder > 8) o.shaperOrder = 4;
     o.taps = std::max(4, std::min(256, o.taps));
     if (!(o.leak > 0.0 && o.leak <= 1.0)) o.leak = 0.60;
@@ -536,6 +614,10 @@ std::string jobJson(const Job& j) {
 
 void startJob(std::shared_ptr<Job> job, Options o) {
     std::thread([job, o]() mutable {
+        {
+            std::lock_guard<std::mutex> lk(g_tmpM);
+            g_tmpLive.insert(job->dir);
+        }
         Result r;
         try {
             bool ok = convertFile(o, r, [&](double v, const char* stage) {
@@ -563,6 +645,12 @@ void startJob(std::shared_ptr<Job> job, Options o) {
             job->stage = "failed";
             job->err = std::string("internal error: ") + e.what();
             std::printf("   job failed: %s\n", e.what()); std::fflush(stdout);
+        }
+        // the scratch dir stays on disk for the download; the janitor removes
+        // it once it has been quiet for an hour
+        {
+            std::lock_guard<std::mutex> lk(g_tmpM);
+            g_tmpLive.erase(job->dir);
         }
     }).detach();
 }
@@ -771,6 +859,7 @@ auto finish = [&]() { ::closesocket(s); };
         auto job = std::make_shared<Job>();
         job->path = o.out;
         job->downloadName = stem + ".dsf";
+        job->dir = dir;
         job->stage = "queued";
         {
             std::lock_guard<std::mutex> lk(g_jobsM);
@@ -805,6 +894,7 @@ auto finish = [&]() { ::closesocket(s); };
         auto job = std::make_shared<Job>();
         job->path = o.out;
         job->downloadName = stem + ".dsf";
+        job->dir = full.substr(0, full.find_last_of('\\'));   // --dir, not TEMP
         {
             std::lock_guard<std::mutex> lk(g_jobsM);
             g_jobs[id] = job;
@@ -857,6 +947,15 @@ int runWeb(int port, const std::string& dir, bool openBrowser) {
     fflush(stdout);
 
     if (openBrowser) ShellExecuteA(nullptr, "open", url, nullptr, nullptr, SW_SHOWNORMAL);
+
+    // one sweep at startup reclaims whatever the previous session left behind,
+    // then every 5 min while the server runs.  Same 60 min floor as the loop:
+    // a second server instance may be mid-conversion in one of these dirs, and
+    // g_tmpLive only knows about this process's own jobs.
+    std::thread([]() {
+        sweepTemp(60);
+        janitorThread();
+    }).detach();
 
     std::vector<std::thread> workers;
     for (;;) {

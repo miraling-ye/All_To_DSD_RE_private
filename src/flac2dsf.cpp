@@ -799,10 +799,64 @@ static std::wstring widen(const std::string& s) {
     return w;
 }
 
+// MinGW/MSVC have no memmem(); scan the atom table ourselves instead.
+static const char* findAtom(const char* p, size_t n, const char* tag) {
+    const size_t tl = 4;
+    for (size_t i = 0; i + tl <= n; ++i)
+        if (std::memcmp(p + i, tag, tl) == 0) return p + i;
+    return nullptr;
+}
+
+// Apple Music downloads that still carry FairPlay mark the track as `enca`
+// inside `sinf`/`schm` in the moov.  ffmpeg can parse the container, then
+// hands AES ciphertext to the AAC decoder and dies after ~1 s of garbage.
+// Nothing can read that payload without the account key, so the only useful
+// thing to do is name the reason instead of "cannot decode".
+static bool m4aLooksEncrypted(const std::string& path) {
+    FILE* f = std::fopen(path.c_str(), "rb");
+    if (!f) return false;
+    bool found = false;
+    for (;;) {
+        unsigned char h[8];
+        if (std::fread(h, 1, 8, f) != 8) break;
+        const unsigned long asz = ((unsigned long)h[0] << 24) | ((unsigned long)h[1] << 16)
+                                | ((unsigned long)h[2] << 8) | (unsigned long)h[3];
+        if (asz < 8) break;
+        if (std::memcmp(h + 4, "moov", 4) == 0) {
+            const unsigned long cap = asz < 8u * 1024 * 1024 ? asz : 8u * 1024 * 1024;
+            std::vector<char> buf(cap);
+            const size_t got = std::fread(buf.data(), 1, buf.size(), f);
+            found = got > 16 && findAtom(buf.data(), got, "sinf") && findAtom(buf.data(), got, "enca");
+            break;
+        }
+        if (std::fseek(f, (long)asz - 8, SEEK_CUR) != 0) break;
+    }
+    std::fclose(f);
+    return found;
+}
+
+// ffmpeg is chatty about *why* it gave up; keep the tail so the caller can put
+// a real cause in front of the user.  stderr goes to a temp file rather than a
+// pipe: a second pipe would need a concurrent reader, and a full stderr buffer
+// while we are blocked on stdout deadlocks the child.
+static bool readTailFile(const std::string& path, std::string& out, size_t maxChars) {
+    FILE* f = std::fopen(path.c_str(), "rb");
+    if (!f) return false;
+    fseek(f, 0, SEEK_END);
+    const long sz = ftell(f);
+    fseek(f, sz > (long)maxChars ? sz - (long)maxChars : 0, SEEK_SET);
+    char b[4096];
+    size_t n;
+    while ((n = fread(b, 1, sizeof b, f)) > 0) out.append(b, n);
+    std::fclose(f);
+    return true;
+}
+
 static bool ffmpeg_decode(const std::string& ff, const std::string& path,
-                          PcmData& out) {
+                          PcmData& out, std::string* ffErr) {
     if (ff.empty()) return false;
-    std::string cmd = "\"" + ff + "\" -hide_banner -loglevel error -i \"" + path
+    if (ffErr) ffErr->clear();
+    std::string cmd = "\"" + ff + "\" -hide_banner -nostdin -loglevel error -i \"" + path
                     + "\" -f s32le -acodec pcm_s32le -ac 2 -ar 88200 -";
     SECURITY_ATTRIBUTES sa; sa.nLength = sizeof sa;
     sa.lpSecurityDescriptor = nullptr; sa.bInheritHandle = TRUE;
@@ -811,8 +865,19 @@ static bool ffmpeg_decode(const std::string& ff, const std::string& path,
     if (!CreatePipe(&rd, &wr, &sa, 1 << 20)) return false;
     SetHandleInformation(rd, HANDLE_FLAG_INHERIT, 0);
 
+    char tmp[MAX_PATH + 1] = {0};
+    const DWORD tl = GetTempPathA(MAX_PATH, tmp);
+    const std::string errPath = std::string(tmp, tl) + "flac2dsf-ffmpeg.err";
+    HANDLE eh = CreateFileA(errPath.c_str(), GENERIC_WRITE,
+                            FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+                            CREATE_ALWAYS, FILE_ATTRIBUTE_TEMPORARY, nullptr);
+    HANDLE nul = CreateFileA("NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                             nullptr, OPEN_EXISTING, 0, nullptr);
+    SetHandleInformation(eh, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
+    SetHandleInformation(nul, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
+
     STARTUPINFOW si; std::memset(&si, 0, sizeof si); si.cb = sizeof si;
-    si.hStdOutput = wr; si.hStdError = GetStdHandle(STD_ERROR_HANDLE);
+    si.hStdInput = nul; si.hStdOutput = wr; si.hStdError = eh;
     si.dwFlags = STARTF_USESTDHANDLES;
     PROCESS_INFORMATION pi; std::memset(&pi, 0, sizeof pi);
 
@@ -822,6 +887,8 @@ static bool ffmpeg_decode(const std::string& ff, const std::string& path,
     if (!CreateProcessW(nullptr, mutableCmd.data(), nullptr, nullptr, TRUE,
                         CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
         CloseHandle(rd); CloseHandle(wr);
+        if (eh != INVALID_HANDLE_VALUE) CloseHandle(eh);
+        if (nul != INVALID_HANDLE_VALUE) CloseHandle(nul);
         return false;
     }
     CloseHandle(wr);                       // child keeps the write end
@@ -837,6 +904,11 @@ static bool ffmpeg_decode(const std::string& ff, const std::string& path,
     WaitForSingleObject(pi.hProcess, INFINITE);
     DWORD code = 0; GetExitCodeProcess(pi.hProcess, &code);
     CloseHandle(pi.hProcess); CloseHandle(pi.hThread);
+    if (eh != INVALID_HANDLE_VALUE) CloseHandle(eh);
+    if (nul != INVALID_HANDLE_VALUE) CloseHandle(nul);
+
+    if (ffErr) readTailFile(errPath, *ffErr, 1200);
+    DeleteFileA(errPath.c_str());
 
     const size_t total = raw.size() - (raw.size() % 8);
     if (!total || code != 0) return false;
@@ -850,12 +922,44 @@ static bool ffmpeg_decode(const std::string& ff, const std::string& path,
     return true;
 }
 
+// First line of ffmpeg's own complaint, which is the one that names the cause
+// ("Invalid data found...", "moov atom not found", "Unknown decoder", ...).
+static std::string firstMeaningfulLine(const std::string& s) {
+    size_t i = 0;
+    while (i < s.size()) {
+        size_t e = s.find('\n', i);
+        if (e == std::string::npos) e = s.size();
+        std::string ln = s.substr(i, e - i);
+        while (!ln.empty() && (ln.back() == '\r' || ln.back() == ' ')) ln.pop_back();
+        size_t a = ln.find_first_not_of(" \t");
+        if (a != std::string::npos) ln = ln.substr(a);
+        if (!ln.empty()) return ln;
+        i = e + 1;
+    }
+    return std::string();
+}
+
 static std::string lowerExt(const std::string& in) {
     size_t dot = in.find_last_of('.');
     if (dot == std::string::npos) return "";
     std::string e = in.substr(dot + 1);
     for (auto& c : e) c = (char)std::tolower((unsigned char)c);
     return e;
+}
+
+// Turn "cannot decode" into something the person holding the file can act on.
+static std::string decodeFailure(const Options& o, const std::string& ffErr) {
+    const std::string ext = lowerExt(o.in);
+    if ((ext == "m4a" || ext == "mp4" || ext == "aac" || ext == "m4b") && m4aLooksEncrypted(o.in))
+        return "该文件带 Apple Music (FairPlay) 加密：音轨标记为 enca，mdat 里是密文，"
+               "任何解码器都读不出来。需要先用解密工具导出成普通 m4a/FLAC 再转。";
+    if (findFfmpeg(o.ffmpegPath).empty())
+        return "内置解码器不认识该格式，且没有找到 ffmpeg。请用 --ffmpeg <ffmpeg.exe 路径> "
+               "或设置 FFMPEG_PATH 环境变量。";
+    const std::string ln = firstMeaningfulLine(ffErr);
+    if (ln.empty())
+        return "ffmpeg 未能解码该文件（它没有给出原因）。";
+    return "ffmpeg 解码失败：" + ln;
 }
 
 // ===========================================================================
@@ -1026,6 +1130,7 @@ bool convertFile(Options& o, Result& r, const std::function<bool(double, const c
 
     PcmData pcm;
     std::string ext = lowerExt(o.in);
+    std::string ffErr;
     bool ok;
     if (o.streamPcm) {
         // raw headerless PCM: file or stdin ("-"), format given by --pcm-*
@@ -1056,10 +1161,10 @@ bool convertFile(Options& o, Result& r, const std::function<bool(double, const c
         // fallback: let ffmpeg handle anything else (mp3, m4a/aac, caf, w64, ...)
         if (!ok || pcm.data.empty()) {
             const std::string ff = findFfmpeg(o.ffmpegPath);
-            if (!ff.empty() && ffmpeg_decode(ff, o.in, pcm)) ok = true;
+            if (!ff.empty() && ffmpeg_decode(ff, o.in, pcm, &ffErr)) ok = true;
         }
     }
-    if (!ok) { r.err = "cannot decode " + o.in; return false; }
+    if (!ok) { r.err = decodeFailure(o, ffErr); return false; }
     if (pcm.channels < 1 || pcm.data.empty()) { r.err = "empty input"; return false; }
 
     // PotPlayer parses a 1-channel DSF correctly (it shows DSD / 2822 kbps / the
