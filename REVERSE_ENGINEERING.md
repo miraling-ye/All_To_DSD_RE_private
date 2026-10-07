@@ -10231,3 +10231,53 @@ DSD256 单曲约 1 GiB，一次下午的测试即堆积 **24 GiB / 145 个目录
 
 GATE 1–5b + GATE 5 全部通过（DSP 链未触碰，属纯 I/O 与诊断层改动）。
 实测 Temp 由 24 GiB / 145 降至 20 GiB / 11。
+
+### 118.6 同一次会话里暴露的服务器侧缺陷
+
+用户在网页版转换时看到 `Failed to fetch`。查下来是**服务器进程消失了**，而非
+前端问题。四条线索：
+
+| 线索 | 结论 |
+|---|---|
+| Windows Application 事件日志无 `flac2dsf.exe` 崩溃记录 | 不是访问违例 |
+| 日志末尾无 `server: accept loop ended` | 没有走 accept 循环的正常退出分支 |
+| Resource-Exhaustion-Detector 无当日记录 | 不是内存耗尽 |
+| 进程无声消失 | 被外部回收 |
+
+实际原因是测试环境自身：服务器是以 `nohup ... &` 从一次性 shell 里起的，
+工具回收该 shell 的进程组时把它一并带走了。**这条不是产品缺陷**，但它暴露了
+三个确实存在的薄弱点：
+
+1. **`/api/list` 每次调用都抛异常**：
+   ```cpp
+   std::string e = n.size() > 4 ? n.substr(n.find_last_of('.')) : "";
+   ```
+   `find_last_of` 无点号时返回 `npos`，`substr(npos)` 抛
+   `__pos > this->size()`。`n.size() > 4` 挡不住这个——5 字符无点号文件名
+   （如 `ASU01`）照样通过守卫。改为先判 `dot == npos`。同一处还只认
+   `.flac/.wav/.wave` 三种扩展名，与实际支持的 18 种不符（§118.2 的同一类
+   脱节，这次在服务端侧）。现统一走 `isAudioExt()`。
+
+2. **accept 循环把瞬时错误当成致命错误**：
+   ```cpp
+   if (e == WSAEINVAL || e == WSAENOTSOCK || e == WSAENOBUFS) break;
+   ```
+   `WSAENOBUFS`（10055）是 backlog 满时的**瞬时**错误，浏览器的 220 ms 轮询
+   足以触发。一旦触发即退出整个监听循环，服务器静默死亡。
+   现只保留真正不可恢复的 `WSAEINVAL`/`WSAENOTSOCK`。
+
+3. **detached 线程没有兜底 catch**：
+   清理线程与转换线程若抛出非 `std::exception` 异常，`std::terminate` 会
+   带走整个进程，且不打印任何东西。清理线程本来只是 housekeeping，
+   补上 `catch (...)` 后它再也无法影响服务可用性。
+
+4. **前端把连接失败直接抛给用户**：`fetch` 抛错时只显示原文
+   `Failed to fetch`，无法区分"转换失败"和"服务器没了"。
+   轮询改为最多重试 5 次（退避 200/400/600/800/1000 ms），仍失败则给出
+   "无法连接本地服务器（可能已关闭），请重新启动"。
+
+### 118.7 验证
+
+以与用户相同的路径跑完一次完整 DSD256 渲染：36 MB m4a → 803 MiB DSF，
+13 次轮询全程服务器存活，下载返回 200 且头部 `DSD ` 正确。
+GATE 1–5b + GATE 5 通过。
