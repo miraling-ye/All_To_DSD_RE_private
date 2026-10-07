@@ -63,6 +63,9 @@ struct Options {
     std::string jm21DumpPcm;
     bool   noTags = false;
     std::string ffmpegPath;   // explicit ffmpeg path; empty = auto-probe
+    // >0 -> emit a 24-bit WAV built from the interpolation stage only
+    // (no 1-bit quantiser), decimated to this rate.  Set when L < 256.
+    int    waveOutRate = 0;
     // Raw headerless PCM input (--stream): consumed incrementally from a file
     // or stdin ("-") so a live pipe can be converted without buffering the
     // whole track.  Format is declared via --pcm-bits/-channels/-rate.
@@ -99,7 +102,7 @@ struct Result {
 };
 
 // progress(0..1, stage) ; return false to cancel
-bool convertFile(const Options& o, Result& r,
+bool convertFile(Options& o, Result& r,
                  const std::function<bool(double, const char*)>& progress);
 
 // starts the local web UI; blocks until the server stops

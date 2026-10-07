@@ -535,7 +535,7 @@ std::string jobJson(const Job& j) {
 }
 
 void startJob(std::shared_ptr<Job> job, Options o) {
-    std::thread([job, o]() {
+    std::thread([job, o]() mutable {
         Result r;
         try {
             bool ok = convertFile(o, r, [&](double v, const char* stage) {

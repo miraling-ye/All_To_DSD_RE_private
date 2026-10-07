@@ -910,7 +910,116 @@ static bool read_raw_pcm(FILE* f, int channels, int bits, PcmData& pcm) {
 }
 
 
-bool convertFile(const Options& o, Result& r, const std::function<bool(double, const char*)>& progress) {
+// ------------------------------------------------------- 24-bit WAV writer
+static bool writeWav24(const std::string& path, const std::vector<double>& d,
+                       int channels, int rate) {
+    FILE* f = std::fopen(path.c_str(), "wb"); if (!f) return false;
+    const uint32_t bytes = (uint32_t)d.size() * 3u;
+    const uint32_t dataSize = (uint32_t)d.size() * 3u;
+    std::fwrite("RIFF", 1, 4, f);
+    const uint32_t riff = 36u + dataSize;
+    std::fwrite(&riff, 4, 1, f);
+    std::fwrite("WAVEfmt ", 1, 8, f);
+    const uint32_t fmtSz = 16;
+    std::fwrite(&fmtSz, 4, 1, f);
+    const uint16_t tag = 1, ch = (uint16_t)channels;
+    const uint32_t sr = (uint32_t)rate, br = (uint32_t)rate * channels * 3u;
+    const uint16_t ba = (uint16_t)(channels * 3), bps = 24;
+    std::fwrite(&tag, 2, 1, f); std::fwrite(&ch, 2, 1, f);
+    std::fwrite(&sr, 4, 1, f); std::fwrite(&br, 4, 1, f);
+    std::fwrite(&ba, 2, 1, f); std::fwrite(&bps, 2, 1, f);
+    std::fwrite("data", 1, 4, f);
+    std::fwrite(&dataSize, 4, 1, f);
+    std::vector<uint8_t> buf;
+    buf.reserve(3u * 65536u);
+    for (size_t i = 0; i < d.size(); ++i) {
+        double v = d[i];
+        if (v > 0.999999) v = 0.999999;
+        if (v < -1.0) v = -1.0;
+        int32_t q = (int32_t)std::llround(v * 8388607.0);
+        buf.push_back((uint8_t)(q & 0xFF));
+        buf.push_back((uint8_t)((q >> 8) & 0xFF));
+        buf.push_back((uint8_t)((q >> 16) & 0xFF));
+        if (buf.size() >= 3u * 65536u) {
+            std::fwrite(buf.data(), 1, buf.size(), f);
+            buf.clear();
+        }
+    }
+    if (!buf.empty()) std::fwrite(buf.data(), 1, buf.size(), f);
+    std::fclose(f);
+    (void)bytes;
+    return true;
+}
+
+
+// Run only the interpolation stage and decimate back to the PCM rate, so the
+// result keeps the algorithm's filter character without the 1-bit stage.
+static bool wavOut(const Options& o, const PcmData& pcm, Result& r) {
+    const int ch = pcm.channels;
+    const int outRate = o.waveOutRate;
+    std::vector<double> hi;                 // interleaved, L x audio rate
+    if (o.jm21) {
+        const int K = (int)Jm21Core::kOver;
+        const int kBlk = 4096;
+        std::vector<std::vector<double>> perCh((size_t)ch);
+        for (size_t i = 0; i < pcm.data.size(); i += (size_t)kBlk) {
+            const int n = (int)std::min((size_t)kBlk, pcm.data.size() - i);
+            for (int cc = 0; cc < ch; ++cc) {
+                Jm21Core c;
+                c.init(ch); c.setMode(o.jm21Mode); c.setArg6(o.arg6);
+                std::vector<double> in((size_t)n);
+                for (int k = 0; k < n; ++k)
+                    in[(size_t)k] = pcm.data[(i + (size_t)k) * (size_t)ch + (size_t)cc]
+                                   * std::fabs(o.gainLin);
+                c.src.assign(in.begin(), in.end());
+                c.runStages(n);
+                for (int q = 0; q < c.nOut; ++q) perCh[(size_t)cc].push_back(c.out[(size_t)q]);
+            }
+        }
+        size_t nOut = perCh.empty() ? 0 : perCh[0].size();
+        for (size_t cc = 1; cc < perCh.size(); ++cc) nOut = std::min(nOut, perCh[cc].size());
+        nOut = (nOut / (size_t)K) * (size_t)K;
+        hi.reserve(nOut * (size_t)ch);
+        for (size_t s = 0; s < nOut; ++s)
+            for (int cc = 0; cc < ch; ++cc) hi.push_back(perCh[(size_t)cc][s]);
+    } else {
+        const int L = o.L;
+        std::vector<Interpolator> ip((size_t)ch);
+        for (int cc = 0; cc < ch; ++cc) ip[(size_t)cc].design(L, 48, o.beta, o.cutoff);
+        for (size_t k = 0; k * (size_t)ch < pcm.data.size(); ++k) {
+            for (int cc = 0; cc < ch; ++cc)
+                ip[(size_t)cc].push(pcm.data[k * (size_t)ch + (size_t)cc] * o.gainLin);
+            for (int q = 0; q < L; ++q)
+                for (int cc = 0; cc < ch; ++cc) hi.push_back(ip[(size_t)cc].phase(q));
+        }
+    }
+    if (hi.empty()) { r.err = "empty interpolation output"; return false; }
+
+    const int hiRate = outRate * (o.jm21 ? (int)Jm21Core::kOver : o.L);
+    std::vector<double> out = hi;
+    if (hiRate != outRate) {
+        if (!resamplePCM(out, ch, hiRate, outRate, 96, 0.95, o.beta,
+                         [](double, const char*) { return true; })) {
+            r.err = "decimation failed";
+            return false;
+        }
+    }
+    std::string path = o.out;
+    const std::string e = lowerExt(path);
+    if (e != "wav" && e != "wave") path += ".wav";
+    if (!writeWav24(path, out, ch, outRate)) { r.err = "cannot write " + path; return false; }
+    r.pcmRate = (uint32_t)outRate;
+    r.dsdRate = 0;
+    r.frames = out.size() / (size_t)ch;
+    r.dsdSamples = 0;
+    r.note = "no-1-bit output: interpolation stage only, decimated to "
+             + std::to_string(outRate) + " Hz (24-bit WAV)";
+    FILE* f = std::fopen(path.c_str(), "rb");
+    if (f) { std::fseek(f, 0, SEEK_END); r.bytes = (uint64_t)std::ftell(f); std::fclose(f); }
+    return true;
+}
+
+bool convertFile(Options& o, Result& r, const std::function<bool(double, const char*)>& progress) {
     auto tick = [&](double v, const char* stage) { return !progress || progress(v, stage); };
 
     if (!tick(0.0, "decoding")) return false;
@@ -1028,6 +1137,10 @@ bool convertFile(const Options& o, Result& r, const std::function<bool(double, c
             r.note = "WARNING: " + std::to_string(dsd) + " Hz is not a standard DSF rate "
                      "(2822400/5644800/11289600/22579200); players may reject the file";
     }
+
+    // Low DSD rates skip the destructive 1-bit stage and emit the
+    // interpolation output as 24-bit WAV instead (see wavOut()).
+    o.waveOutRate = (o.L < 256) ? pcmRate : 0;
 
     const size_t frames = pcm.data.size() / (size_t)ch;
     r.pcmRate = (uint32_t)pcmRate;
@@ -1210,6 +1323,16 @@ if (o.jm21) {
             if (jmDumpPacked) std::fwrite(jmDumpStream.data(), 1, jmDumpStream.size(), jmDumpPacked);
         } else {
         for (int c = 0; c < ch; ++c) if (bitPos[c] > 0) w.writeBlock(blk[c].data());   // zero-padded tail
+    }
+
+    // Low DSD rates: emit the interpolation stage only (no 1-bit stage).
+    // See writeWav24() for why; the decimated result is the high-precision
+    // output of the same filter the DSD path uses, minus the quantiser.
+    if (o.waveOutRate > 0) {
+        if (!wavOut(o, pcm, r)) return false;
+        r.ok = true;
+        tick(1.0, "done");
+        return true;
     }
 
     w.setFrameCount(r.dsdSamples);
