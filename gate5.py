@@ -84,7 +84,10 @@ def main():
 
             pay, f = dsf_payload(dsf)
             A_ref, B_ref = R.deinterleave_AB(P_fw, len(P_fw) // 2)
-            exp_cpp = pad(A_ref) + pad(B_ref)     # C++ --jm21 => channel-planar
+            # The device's own DSF exports store the [A][B] byte-interleaved
+            # wire stream VERBATIM (verified against a device-generated file,
+            # sec.101).  Expected payload = interleave(pad(A), pad(B)).
+            exp_cpp = pad(A_ref) + pad(B_ref)      # channel-planar
 
             for layer, got, want in (("A/B", (A01, B01), None),
                                      ("packed", P_py, P_fw),

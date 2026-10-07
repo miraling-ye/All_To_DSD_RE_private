@@ -113,6 +113,23 @@ def gate3_verify():
     return ok
 
 
+def gate2c_no_bitrev():
+    """The DSF payload must NOT be bit-reversed.
+
+    2026-10-07: a bit-reverse "fix" was added here on a misdiagnosis and made
+    every DSF file the user played back sound noisy.  The device's own DSD
+    wire order is already what the DSF data area wants; reversing the bytes
+    folds the shaped noise back into the audible band.  Keep this guard so
+    the experiment is not repeated.
+    """
+    p = os.path.join(SRC, "dsf.cpp")
+    src = open(p, encoding="utf-8", errors="replace").read()
+    body = src.split("void DsfWriter::writeBlock")[1].split("void DsfWriter::")[0]           if "void DsfWriter::writeBlock" in src else ""
+    has_rev = ("bitrev" in body) or ("0x80 >> k" in body)
+    print("GATE 2c DSF payload NOT bit-reversed      : %s" % (OK if not has_rev else FAIL))
+    return not has_rev
+
+
 def golden_inventory():
     if not os.path.isdir(GOLDEN):
         print("GATE 4  golden baseline missing          : %s" % FAIL)
@@ -133,6 +150,7 @@ if __name__ == "__main__":
             results.append(("2b", gate2_build()))
             if results[-1][1]:
                 results.append(("3", gate3_verify()))
+        results.append(("2c", gate2c_no_bitrev()))
         results.append(("4", golden_inventory()))
     print()
     failed = [g for g, ok in results if not ok]

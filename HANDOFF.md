@@ -66,8 +66,11 @@ PENDING 项已清空：--help 文案与 web UI 均已更新并重验（§96/§97
 web UI           已上线 --jm21 真实路径（mode 0/1/2 可选，强制 planar），
                  过时的「逆向结果」说明区已按最终证据改写；
                  web 与 CLI 的 DSF DATA sha256 一致（§97.2）
-模拟域头对头      OPTIONAL / PHYSICAL：需 FiiO ASIO（固件不做 DoP 自动检测，§95）
-                  或同 DAC 模拟链硬件；非必要条件
+模拟域头对头      NOT APPLICABLE：JM21 不具备文件→DSD 能力，无设备产出的 DSF
+                  可作对照基准（§102/§103）
+DSF 文件在 JM21 播放   用户实测全程带噪（用户第一版产物 / 当前版 / 第三方产物
+                  三份一致）⇒ 属 JM21 文件 DSD 解码通路行为，与本转换器无关。
+                  建议：JM21 直接播 FLAC 走内置 All-To-DSD；DSF 送外部 DSD DAC。
 ```
 
 ## 0.3c 已闭合（原 0.3b 内容）

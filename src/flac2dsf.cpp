@@ -611,17 +611,22 @@ bool convertFile(const Options& o, Result& r, const std::function<bool(double, c
         // The core interpolates 32:1 (five zero-stuffing stages = 2^5;
         // the real caller at 0x1305c passes w3 = 0x20), so pick the PCM rate
         // lands on a standard DSF rate: 2822400/32 = 88200 for DSD64, etc.
-        static const uint32_t kStd[4] = { 2822400u, 5644800u, 11289600u, 22579200u };
+        // The device selects the DSD rate through persist.sys.pcm2dsd.level:
+        //   level 0/1/2/3 -> input PCM 88200/176400/352800/705600 Hz
+        // and the core always interpolates 32:1, so DSD = 2822400 * 2^level.
+        // o.L is that multiplier (64/128/256/512), i.e. level = o.L / 64.
+        // (The previous test compared o.L against kStd/L, i.e. 64 vs 88200,
+        //  which can never match -- -r was silently ignored in --jm21 mode.)
         L = Jm21Core::kOver;
-        uint32_t dsd = kStd[0];
-        int want = (int)(kStd[0] / (uint32_t)L);
-        for (uint32_t v : kStd) {
-            if ((uint32_t)o.L == v / (uint32_t)L) { dsd = v; want = (int)(v / (uint32_t)L); break; }
-        }
-        pcmRate = want;
-        if ((uint32_t)pcmRate * (uint32_t)L != dsd) {
-            pcmRate = (int)(dsd / (uint32_t)L);
-        }
+        // o.L 64/128/256/512 == DSD64/128/256/512 == level 0/1/2/3
+        // o.L 64/128/256/512 == DSD64/128/256/512 == level 0/1/2/3,
+        // so level = log2(o.L / 64) (integer log: 0,1,2,3).
+        int level = 0;
+        for (int v = 64; v < o.L && level < 3; v <<= 1) ++level;
+        if (level < 0) level = 0;
+        if (level > 3) level = 3;
+        const uint32_t dsd = 2822400u << level;
+        pcmRate = (int)(dsd / (uint32_t)L);
         if (pcmRate != pcm.rate) {
             r.note = "resampled " + std::to_string(pcm.rate) + " -> " +
                      std::to_string(pcmRate) + " Hz (DSF rate " +
