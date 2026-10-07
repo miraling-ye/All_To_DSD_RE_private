@@ -1,4 +1,8 @@
 # FiiO JM21 "All To DSD" — component extraction & reverse-engineering notes
+
+> **本文件是完整档案，只放私有仓库。**
+> 公开仓库 `All_To_DSD_Core` 里同名的那份是另行撰写的删节版（只保留方法走向与
+> 验证纪律，不含符号名 / 地址 / 属性名 / 实验日志）。改本文件时不要顺手覆盖过去。
 ---
 
 # 0. 当前状态（权威，覆盖本文其余所有被标记的结论）
