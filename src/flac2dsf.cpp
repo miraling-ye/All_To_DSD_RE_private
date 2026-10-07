@@ -11,6 +11,7 @@
 #define _CRT_SECURE_NO_WARNINGS
 #include <cstdio>
 #include <io.h>
+#include <windows.h>
 #include <fcntl.h>
 #include <cstdlib>
 #include <cstring>
@@ -504,6 +505,14 @@ static bool resamplePCM(std::vector<double>& data, int ch, int inRate, int outRa
 // ===========================================================================
 static inline uint32_t rd32(const uint8_t* p) { return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24); }
 static inline uint16_t rd16(const uint8_t* p) { return (uint16_t)(p[0] | (p[1] << 8)); }
+// Big-endian readers for the AIFF/CAF families (WAV/W64/CAF use little-endian).
+static inline uint16_t be16(const uint8_t* p) { return (uint16_t)((p[0] << 8) | p[1]); }
+static inline uint32_t be32(const uint8_t* p) {
+    return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | (uint32_t)p[3];
+}
+static inline uint64_t be64(const uint8_t* p) {
+    uint64_t v = 0; for (int i = 0; i < 8; ++i) v = (v << 8) | p[i]; return v;
+}
 
 static bool load_wav(const std::string& path, PcmData& out) {
     FILE* f = std::fopen(path.c_str(), "rb"); if (!f) return false;
@@ -555,6 +564,288 @@ static bool load_wav(const std::string& path, PcmData& out) {
             v = (double)acc * norm;
         }
         out.data[i] = v;
+    }
+    return true;
+}
+
+// Decode one PCM sample.  `le` selects byte order, `isFloat` the IEEE branch,
+// and `bits` may be narrower than the container width (the surplus high bits
+// are padding and get shifted out, as in RIFF/WAVE).
+static inline double decodeSample(const uint8_t* p, int bits, bool isFloat, bool le) {
+    if (isFloat) {
+        if (bits == 32) { float v; std::memcpy(&v, p, 4); return (double)v; }
+        if (bits == 64) { double v; std::memcpy(&v, p, 8); return v; }
+        return 0.0;
+    }
+    const int bps = bits / 8;
+    int64_t acc = 0;
+    for (int b = 0; b < bps; ++b) {
+        const uint8_t by = le ? p[b] : p[bps - 1 - b];   // AIFF is big-endian
+        acc = (acc << 8) | (int64_t)by;
+    }
+    if (bits == 8) acc -= 128;                          // 8-bit PCM is unsigned
+    const int w = bps * 8;
+    if (acc & ((int64_t)1 << (w - 1))) acc -= ((int64_t)1 << w);   // sign-extend
+    if (bits != w) acc >>= (w - bits);
+    return (double)acc / std::pow(2.0, bits - 1);
+}
+
+static bool readWhole(const std::string& path, std::vector<uint8_t>& buf) {
+    FILE* f = std::fopen(path.c_str(), "rb"); if (!f) return false;
+    std::fseek(f, 0, SEEK_END); long n = std::ftell(f); std::fseek(f, 0, SEEK_SET);
+    buf.assign((size_t)(n > 0 ? n : 0), 0);
+    const bool ok = (n <= 0) || (std::fread(buf.data(), 1, (size_t)n, f) == (size_t)n);
+    std::fclose(f);
+    return ok;
+}
+
+// ---------------------------------------------------------------- AIFF / AIFC
+// Big-endian IFF: "FORM"..."AIFF"/"AIFC", COMM chunk (channels, 80-bit
+// extended sample size, 10-byte extended rate) and SSND (offset + data).
+static bool load_aiff(const std::string& path, PcmData& out) {
+    std::vector<uint8_t> buf;
+    if (!readWhole(path, buf)) return false;
+    if (buf.size() < 12 || std::memcmp(buf.data(), "FORM", 4)) return false;
+    if (std::memcmp(buf.data() + 8, "AIFF", 4) && std::memcmp(buf.data() + 8, "AIFC", 4)) return false;
+
+    int ch = 0, bits = 0; double rate = 0; bool flt = false;
+    const uint8_t* data = nullptr; size_t dataLen = 0;
+    for (size_t pos = 12; pos + 8 <= buf.size();) {
+        const char* id = (const char*)&buf[pos];
+        uint32_t sz = be32(&buf[pos + 4]);
+        size_t body = pos + 8;
+        if (body > buf.size()) break;
+        if (body + sz > buf.size()) sz = (uint32_t)(buf.size() - body);
+        if (!std::memcmp(id, "COMM", 4) && body + 18 <= buf.size()) {
+            ch = be16(&buf[body + 0]);
+            bits = be16(&buf[body + 6]);
+            // 80-bit IEEE 754 extended, big-endian: 1 sign bit, 15-bit
+            // exponent (bias 16383), 64-bit integer mantissa with an explicit
+            // leading 1, so the value is mantissa * 2^(exp - 16383 - 63).
+            const int sign = (buf[body + 8] & 0x80) ? -1 : 1;
+            const int ebits = ((buf[body + 8] & 0x7f) << 8) | buf[body + 9];
+            uint64_t mant = 0;
+            for (int i = 0; i < 8; ++i) mant = (mant << 8) | buf[body + 10 + i];
+            const int e = ebits - 16383;
+            if (e == 0 && ebits != 0) {
+                double m = 0; uint64_t t = mant;                 // subnormal
+                for (int i = 0; i < 64; ++i) { m += (double)(t & 1); t >>= 1; m *= 2.0; }
+                rate = m;
+            } else if (ebits == 0) {
+                rate = 0.0;
+            } else if (e > -1022 && e < 1024) {
+                rate = (double)sign * std::ldexp((double)mant, e - 63);
+            } else {
+                rate = 0.0;
+            }
+            if (body + 22 <= buf.size() &&
+                (std::memcmp(&buf[body + 18], "fl32", 4) == 0 || std::memcmp(&buf[body + 18], "FL32", 4) == 0))
+                flt = true;
+        } else if (!std::memcmp(id, "SSND", 4) && body + 8 <= buf.size()) {
+            const uint32_t off = be32(&buf[body + 0]);
+            if (body + 8 + off < buf.size()) {
+                data = &buf[body + 8 + off];
+                const size_t avail = buf.size() - (size_t)(data - buf.data());
+                dataLen = std::min((size_t)sz - 8 - off, avail);
+            }
+        }
+        pos = body + sz + (sz & 1);
+    }
+    if (std::getenv("F2D_DBG"))
+        std::fprintf(stderr, "[aiff] ch=%d bits=%d rate=%f flt=%d data=%p dataLen=%zu\n",
+                     ch, bits, rate, (int)flt, (const void*)data, dataLen);
+    if (!data || ch <= 0 || bits <= 0 || (bits & 7) || rate <= 0) return false;
+    const size_t bps = (size_t)bits / 8, frameBytes = bps * (size_t)ch;
+    const size_t frames = dataLen / frameBytes;
+    out.channels = ch; out.rate = (int)(rate + 0.5); out.data.resize(frames * (size_t)ch);
+    for (size_t i = 0; i < frames * (size_t)ch; ++i)
+        out.data[i] = decodeSample(data + i * bps, bits, flt, false);
+    return true;
+}
+
+// ------------------------------------------------------------------- W64 / RF64
+// 64-bit RIFF: 16-byte GUIDs, 64-bit little-endian sizes; RF64 stores the real
+// data size in a `ds64` chunk and leaves the data size at 0xFFFFFFFFFFFFFFFF.
+static bool load_riff64(const std::string& path, PcmData& out) {
+    static const uint8_t g_riff[16] = {0x72,0x69,0x66,0x66,0x2E,0x91,0xCF,0x11,
+                                      0xA5,0xD6,0x28,0xDB,0x04,0xC1,0x00,0x00};
+    static const uint8_t g_wave[16] = {0x77,0x61,0x76,0x65,0xF3,0xAC,0xD3,0x11,
+                                      0x8C,0xD1,0x00,0xC0,0x4F,0x8E,0xDB,0x8A};
+    static const uint8_t g_fmt[16]  = {0x66,0x6D,0x74,0x20,0xF3,0xAC,0xD3,0x11,
+                                      0x8C,0xD1,0x00,0xC0,0x4F,0x8E,0xDB,0x8A};
+    static const uint8_t g_data[16] = {0x64,0x61,0x74,0x61,0xF3,0xAC,0xD3,0x11,
+                                      0x8C,0xD1,0x00,0xC0,0x4F,0x8E,0xDB,0x8A};
+    static const uint8_t g_ds64[16] = {0x64,0x73,0x36,0x34,0xF3,0xAC,0xD3,0x11,
+                                      0x8C,0xD1,0x00,0xC0,0x4F,0x8E,0xDB,0x8A};
+    std::vector<uint8_t> buf;
+    if (!readWhole(path, buf)) return false;
+    if (buf.size() < 80) return false;
+    if (std::memcmp(buf.data(), g_riff, 16) || std::memcmp(buf.data() + 24, g_wave, 16)) return false;
+
+    int fmt = 0, ch = 0, bits = 0; uint32_t rate = 0;
+    const uint8_t* data = nullptr; size_t dataLen = 0;
+    size_t pos = 40;
+    while (pos + 24 <= buf.size()) {
+        const uint8_t* id = &buf[pos];
+        uint64_t sz = 0;
+        for (int i = 0; i < 8; ++i) sz |= (uint64_t)buf[pos + 8 + i] << (8 * i);
+        const size_t body = pos + 24;
+        if (body > buf.size()) break;
+        size_t use = (sz > buf.size() - body) ? (buf.size() - body) : (size_t)sz;
+        if (!std::memcmp(id, g_fmt, 16) && body + 16 <= buf.size()) {
+            fmt = rd16(&buf[body + 0]); ch = rd16(&buf[body + 2]);
+            rate = rd32(&buf[body + 4]); bits = rd16(&buf[body + 14]);
+        } else if (!std::memcmp(id, g_data, 16)) {
+            data = &buf[body];
+            dataLen = use;
+            if (sz == 0xFFFFFFFFFFFFFFFFull) {            // RF64: size lives in ds64
+                for (size_t d = 40; d + 32 <= buf.size(); d += 24) {
+                    if (std::memcmp(&buf[d], g_ds64, 16)) continue;
+                    uint64_t r2 = 0;
+                    for (int i = 0; i < 8; ++i) r2 |= (uint64_t)buf[d + 24 + i] << (8 * i);
+                    dataLen = (size_t)std::min<uint64_t>(r2, buf.size() - body);
+                    break;
+                }
+            }
+        }
+        pos = body + use;
+    }
+    if (!data || ch <= 0 || bits <= 0 || (bits & 7)) return false;
+    const size_t bps = (size_t)bits / 8, frameBytes = bps * (size_t)ch;
+    const size_t frames = dataLen / frameBytes;
+    out.channels = ch; out.rate = (int)rate; out.data.resize(frames * (size_t)ch);
+    for (size_t i = 0; i < frames * (size_t)ch; ++i)
+        out.data[i] = decodeSample(data + i * bps, bits, fmt == 3, true);
+    return true;
+}
+
+// ------------------------------------------------------------------------ CAF
+// Apple Core Audio Format: "caff" + little-endian chunks.  `lpcm` gives the
+// channel count and bit depth, `data` is big-endian 32/64-bit float, and the
+// sample rate is a little-endian 64-bit float in `desc`.
+static bool load_caf(const std::string& path, PcmData& out) {
+    std::vector<uint8_t> buf;
+    if (!readWhole(path, buf)) return false;
+    if (buf.size() < 40 || std::memcmp(buf.data(), "caff", 4)) return false;
+
+    int ch = 0, bits = 0; double rate = 0;
+    const uint8_t* data = nullptr; size_t dataLen = 0;
+    for (size_t pos = 8; pos + 12 <= buf.size();) {
+        const char* id = (const char*)&buf[pos];
+        uint64_t sz = 0;                    // CAF stores sizes BIG-endian
+        for (int i = 0; i < 8; ++i) sz = (sz << 8) | (uint64_t)buf[pos + 4 + i];
+        const size_t body = pos + 12;
+        if (body > buf.size()) break;
+        const size_t use = (sz > buf.size() - body) ? (buf.size() - body) : (size_t)sz;
+        if (!std::memcmp(id, "desc", 4) && body + 12 <= buf.size()) {
+            uint64_t rb = 0;                 // desc rate is big-endian float64
+            for (int i = 0; i < 8; ++i) rb = (rb << 8) | (uint64_t)buf[body + 8 + i];
+            double rs; std::memcpy(&rs, &rb, 8);
+            rate = rs;
+        } else if (!std::memcmp(id, "lpcm", 4) && body + 20 <= buf.size()) {
+            ch = rd32(&buf[body + 8]); bits = rd32(&buf[body + 12]);
+        } else if (!std::memcmp(id, "data", 4)) {
+            uint32_t editCount = rd32(&buf[body]);
+            const size_t off = (editCount == 0xffffffffu) ? 16u : 8u;
+            if (body + off <= buf.size()) {
+                data = &buf[body + off];
+                dataLen = (size_t)std::min<uint64_t>(use > off ? use - off : 0,
+                                                     buf.size() - (size_t)(data - buf.data()));
+            }
+        }
+        pos = body + use;
+    }
+    if (!data || ch <= 0 || bits <= 0 || (bits & 7) || rate <= 0) return false;
+    const size_t bps = (size_t)bits / 8, frameBytes = bps * (size_t)ch;
+    const size_t frames = dataLen / frameBytes;
+    out.channels = ch; out.rate = (int)(rate + 0.5); out.data.resize(frames * (size_t)ch);
+    for (size_t i = 0; i < frames * (size_t)ch; ++i)
+        out.data[i] = decodeSample(data + i * bps, bits, bits > 24, true);
+    return true;
+}
+
+// ------------------------------------------------------------ ffmpeg bridge
+// Decode anything ffmpeg understands by shelling out to raw s32le on stdout.
+// Only used after the built-in loaders decline the file, so the dependency-free
+// formats keep their exact, fully in-process path.
+static std::string findFfmpeg(const std::string& hint) {
+    if (!hint.empty()) {
+        FILE* t = std::fopen(hint.c_str(), "rb");
+        if (t) { std::fclose(t); return hint; }
+    }
+    const char* env = std::getenv("FFMPEG_PATH");
+    if (env && *env) {
+        FILE* t = std::fopen(env, "rb");
+        if (t) { std::fclose(t); return env; }
+    }
+    static const char* kCand[] = {
+        "ffmpeg.exe", "ffmpeg",
+        "C:/Program Files/BiliLiveDM/tools/ffmpeg.exe",
+        "C:/ffmpeg/bin/ffmpeg.exe",
+        "C:/ProgramData/chocolatey/bin/ffmpeg.exe",
+    };
+    for (const char* c : kCand) {
+        FILE* t = std::fopen(c, "rb");
+        if (t) { std::fclose(t); return c; }
+    }
+    return std::string();
+}
+
+static std::wstring widen(const std::string& s) {
+    if (s.empty()) return std::wstring();
+    const int n = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), (int)s.size(), nullptr, 0);
+    std::wstring w((size_t)n, 0);
+    MultiByteToWideChar(CP_UTF8, 0, s.c_str(), (int)s.size(), &w[0], n);
+    return w;
+}
+
+static bool ffmpeg_decode(const std::string& ff, const std::string& path,
+                          PcmData& out) {
+    if (ff.empty()) return false;
+    std::string cmd = "\"" + ff + "\" -hide_banner -loglevel error -i \"" + path
+                    + "\" -f s32le -acodec pcm_s32le -ac 2 -ar 88200 -";
+    SECURITY_ATTRIBUTES sa; sa.nLength = sizeof sa;
+    sa.lpSecurityDescriptor = nullptr; sa.bInheritHandle = TRUE;
+    HANDLE rd = nullptr, wr = nullptr;
+    // 1 MiB pipe: large enough that ffmpeg never stalls on a full buffer
+    if (!CreatePipe(&rd, &wr, &sa, 1 << 20)) return false;
+    SetHandleInformation(rd, HANDLE_FLAG_INHERIT, 0);
+
+    STARTUPINFOW si; std::memset(&si, 0, sizeof si); si.cb = sizeof si;
+    si.hStdOutput = wr; si.hStdError = GetStdHandle(STD_ERROR_HANDLE);
+    si.dwFlags = STARTF_USESTDHANDLES;
+    PROCESS_INFORMATION pi; std::memset(&pi, 0, sizeof pi);
+
+    const std::wstring wcmd = widen(cmd);
+    std::vector<wchar_t> mutableCmd(wcmd.begin(), wcmd.end());
+    mutableCmd.push_back(0);
+    if (!CreateProcessW(nullptr, mutableCmd.data(), nullptr, nullptr, TRUE,
+                        CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+        CloseHandle(rd); CloseHandle(wr);
+        return false;
+    }
+    CloseHandle(wr);                       // child keeps the write end
+
+    std::vector<uint8_t> raw;
+    uint8_t buf[1 << 16];
+    DWORD got = 0;
+    for (;;) {
+        if (!ReadFile(rd, buf, sizeof buf, &got, nullptr) || got == 0) break;
+        raw.insert(raw.end(), buf, buf + got);
+    }
+    CloseHandle(rd);
+    WaitForSingleObject(pi.hProcess, INFINITE);
+    DWORD code = 0; GetExitCodeProcess(pi.hProcess, &code);
+    CloseHandle(pi.hProcess); CloseHandle(pi.hThread);
+
+    const size_t total = raw.size() - (raw.size() % 8);
+    if (!total || code != 0) return false;
+    out.channels = 2;
+    out.rate = 88200;                      // ffmpeg is always asked for 88200
+    out.data.resize(total / 4);
+    for (size_t i = 0; i < out.data.size(); ++i) {
+        int32_t v; std::memcpy(&v, &raw[i * 4], 4);
+        out.data[i] = (double)v / 2147483648.0;
     }
     return true;
 }
@@ -645,9 +936,19 @@ bool convertFile(const Options& o, Result& r, const std::function<bool(double, c
         if (ok) pcm.rate = o.streamRate;
         if (ok && pcm.rate <= 0) { r.err = "--pcm-rate required for --stream"; return false; }
     } else {
-        ok = (ext == "flac") ? flac_decode_file(o.in.c_str(), pcm)
-           : (ext == "wav" || ext == "wave") ? load_wav(o.in, pcm)
-           : (flac_decode_file(o.in.c_str(), pcm) || load_wav(o.in, pcm));
+        // built-in, dependency-free first
+        if (ext == "flac")                              ok = flac_decode_file(o.in.c_str(), pcm);
+        else if (ext == "wav" || ext == "wave")         ok = load_wav(o.in, pcm);
+        else if (ext == "aif" || ext == "aiff" || ext == "aifc") ok = load_aiff(o.in, pcm);
+        else if (ext == "w64" || ext == "rf64")         ok = load_riff64(o.in, pcm);
+        else ok = flac_decode_file(o.in.c_str(), pcm) || load_wav(o.in, pcm)
+                  || load_aiff(o.in, pcm) || load_riff64(o.in, pcm)
+                  || load_caf(o.in, pcm);
+        // fallback: let ffmpeg handle anything else (mp3, m4a/aac, caf, w64, ...)
+        if (!ok || pcm.data.empty()) {
+            const std::string ff = findFfmpeg(o.ffmpegPath);
+            if (!ff.empty() && ffmpeg_decode(ff, o.in, pcm)) ok = true;
+        }
     }
     if (!ok) { r.err = "cannot decode " + o.in; return false; }
     if (pcm.channels < 1 || pcm.data.empty()) { r.err = "empty input"; return false; }
@@ -1040,6 +1341,7 @@ else if (a == "--jm21-mode") o.jm21Mode = std::atoi(need("--jm21-mode"));
     else if (a == "--force-stereo") o.forceStereo = true;
         else if (a == "--layout=interleaved") o.planarBlocks = false;
         else if (a == "--standard-rate") o.standardRate = true;
+        else if (a == "--ffmpeg") o.ffmpegPath = need("--ffmpeg");
         else if (a == "--stream") stream = 1;
         else if (a == "--pcm-bits") pcmBits = std::atoi(need("--pcm-bits"));
         else if (a == "--pcm-channels") pcmCh = std::atoi(need("--pcm-channels"));

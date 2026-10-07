@@ -62,6 +62,7 @@ struct Options {
     std::string jm21DumpPacked;
     std::string jm21DumpPcm;
     bool   noTags = false;
+    std::string ffmpegPath;   // explicit ffmpeg path; empty = auto-probe
     // Raw headerless PCM input (--stream): consumed incrementally from a file
     // or stdin ("-") so a live pipe can be converted without buffering the
     // whole track.  Format is declared via --pcm-bits/-channels/-rate.
