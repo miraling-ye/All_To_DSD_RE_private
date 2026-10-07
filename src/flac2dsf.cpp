@@ -1140,7 +1140,7 @@ bool convertFile(Options& o, Result& r, const std::function<bool(double, const c
 
     // Low DSD rates skip the destructive 1-bit stage and emit the
     // interpolation output as 24-bit WAV instead (see wavOut()).
-    o.waveOutRate = (o.L < 256) ? pcmRate : 0;
+    o.waveOutRate = (!o.forceDsf && o.L < 256) ? pcmRate : 0;
 
     const size_t frames = pcm.data.size() / (size_t)ch;
     r.pcmRate = (uint32_t)pcmRate;
@@ -1470,6 +1470,8 @@ else if (a == "--jm21-mode") o.jm21Mode = std::atoi(need("--jm21-mode"));
         else if (a == "--layout=interleaved") o.planarBlocks = false;
         else if (a == "--standard-rate") o.standardRate = true;
         else if (a == "--ffmpeg") o.ffmpegPath = need("--ffmpeg");
+        else if (a == "--force-dsf") o.forceDsf = true;   // bypass the WAV
+                                            // output for -r < 256 (sec.116)
         else if (a == "--stream") stream = 1;
         else if (a == "--pcm-bits") pcmBits = std::atoi(need("--pcm-bits"));
         else if (a == "--pcm-channels") pcmCh = std::atoi(need("--pcm-channels"));

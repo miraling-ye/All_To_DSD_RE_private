@@ -66,6 +66,7 @@ struct Options {
     // >0 -> emit a 24-bit WAV built from the interpolation stage only
     // (no 1-bit quantiser), decimated to this rate.  Set when L < 256.
     int    waveOutRate = 0;
+    bool   forceDsf = false;   // --force-dsf: keep DSF even when -r < 256
     // Raw headerless PCM input (--stream): consumed incrementally from a file
     // or stdin ("-") so a live pipe can be converted without buffering the
     // whole track.  Format is declared via --pcm-bits/-channels/-rate.
