@@ -72,11 +72,11 @@ def main():
             # --gain 0dB and -d 0 are REQUIRED for byte-exactness against the
             # firmware: the device applies no digital gain and no dither on this
             # path.  These are exactly the two drifts GATE 5 is meant to catch.
-            # -r 64 explicitly: this gate checks CONTENT correctness against
-            # the firmware golden vectors, which were captured at DSD64; the
-            # default rate is a separate concern (DSD256 since 2026-10-07).
+            # -r 256 explicitly: below 256 the tool emits a WAV (no 1-bit
+            # stage, sec.116), which is not what this gate measures.  It checks
+            # CONTENT correctness of the packed stream against the firmware.
             r = subprocess.run([EXE, "--jm21", "--jm21-mode", str(mode),
-                                "-r", "64",
+                                "-r", "256",
                                 "--arg6", "0", "--gain", "0dB", "-d", "0",
                                 wav, dsf],
                                capture_output=True, text=True)
