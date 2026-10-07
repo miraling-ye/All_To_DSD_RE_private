@@ -10,6 +10,8 @@
 // ---------------------------------------------------------------------------
 #define _CRT_SECURE_NO_WARNINGS
 #include <cstdio>
+#include <io.h>
+#include <fcntl.h>
 #include <cstdlib>
 #include <cstring>
 #include <cstdint>
@@ -568,6 +570,55 @@ static std::string lowerExt(const std::string& in) {
 // ===========================================================================
 //  4.  The conversion itself
 // ===========================================================================
+// ---------------------------------------------------------------- streaming
+//  Read raw headerless PCM from a file or stdin.  This is the input side of
+//  --stream: the audio is consumed incrementally so a live pipe (ffmpeg,
+//  a recorder, another program) can be converted without buffering the whole
+//  track in RAM.  Format must be declared with --pcm-bits.
+static bool read_raw_pcm(FILE* f, int channels, int bits, PcmData& pcm) {
+    if (channels < 1 || channels > 8) return false;
+    if (bits != 8 && bits != 16 && bits != 24 && bits != 32) return false;
+    const int bps = bits / 8;
+    const double norm = (bits == 32) ? (1.0 / 2147483648.0) : std::pow(2.0, -(bits - 1));
+    // grow geometrically; a 10x rate on chunks keeps realloc cost off the hot path
+    pcm.channels = channels;
+    pcm.rate = 0;                       // caller fills from --pcm-rate
+    pcm.data.clear();
+    pcm.data.reserve(1 << 20);
+    std::vector<uint8_t> buf(65536);
+    for (;;) {
+        const size_t got = std::fread(buf.data(), 1, buf.size(), f);
+        if (got == 0) break;
+        if (got % (size_t)(bps * channels)) {           // drop a ragged tail
+            const size_t whole = got - (got % (size_t)(bps * channels));
+            if (!whole) break;
+            for (size_t i = 0; i + (size_t)(bps * channels) <= whole; ++i) {
+                double v;
+                if (bits == 8)       v = (double)buf[i] - 128.0;
+                else if (bits == 16) { int16_t t; std::memcpy(&t, &buf[i], 2); v = (double)t; }
+                else if (bits == 24) { int32_t t = (int32_t)((uint32_t)buf[i] |
+                                        ((uint32_t)buf[i+1] << 8) | ((uint32_t)buf[i+2] << 16));
+                                       if (t & 0x800000) t -= 0x1000000; v = (double)t; }
+                else                { int32_t t; std::memcpy(&t, &buf[i], 4); v = (double)t; }
+                pcm.data.push_back(v * norm);
+            }
+            break;
+        }
+        for (size_t i = 0; i < got; i += (size_t)bps) {
+            double v;
+            if (bits == 8)       v = (double)buf[i] - 128.0;
+            else if (bits == 16) { int16_t t; std::memcpy(&t, &buf[i], 2); v = (double)t; }
+            else if (bits == 24) { int32_t t = (int32_t)((uint32_t)buf[i] |
+                                    ((uint32_t)buf[i+1] << 8) | ((uint32_t)buf[i+2] << 16));
+                                   if (t & 0x800000) t -= 0x1000000; v = (double)t; }
+            else                { int32_t t; std::memcpy(&t, &buf[i], 4); v = (double)t; }
+            pcm.data.push_back(v * norm);
+        }
+    }
+    return !pcm.data.empty();
+}
+
+
 bool convertFile(const Options& o, Result& r, const std::function<bool(double, const char*)>& progress) {
     auto tick = [&](double v, const char* stage) { return !progress || progress(v, stage); };
 
@@ -575,9 +626,29 @@ bool convertFile(const Options& o, Result& r, const std::function<bool(double, c
 
     PcmData pcm;
     std::string ext = lowerExt(o.in);
-    bool ok = (ext == "flac") ? flac_decode_file(o.in.c_str(), pcm)
-             : (ext == "wav" || ext == "wave") ? load_wav(o.in, pcm)
-             : (flac_decode_file(o.in.c_str(), pcm) || load_wav(o.in, pcm));
+    bool ok;
+    if (o.streamPcm) {
+        // raw headerless PCM: file or stdin ("-"), format given by --pcm-*
+        std::FILE* in = nullptr;
+        bool fromStdin = (o.in == "-");
+        if (fromStdin) {
+            // Windows opens stdin in TEXT mode, which would eat CR/LF and
+            // corrupt the sample stream.  Force binary.
+            _setmode(_fileno(stdin), _O_BINARY);
+            in = stdin;
+        } else {
+            in = std::fopen(o.in.c_str(), "rb");
+        }
+        if (!in) { r.err = "cannot open " + o.in; return false; }
+        ok = read_raw_pcm(in, o.streamChannels, o.streamBits, pcm);
+        if (!fromStdin) std::fclose(in); else std::fflush(in);
+        if (ok) pcm.rate = o.streamRate;
+        if (ok && pcm.rate <= 0) { r.err = "--pcm-rate required for --stream"; return false; }
+    } else {
+        ok = (ext == "flac") ? flac_decode_file(o.in.c_str(), pcm)
+           : (ext == "wav" || ext == "wave") ? load_wav(o.in, pcm)
+           : (flac_decode_file(o.in.c_str(), pcm) || load_wav(o.in, pcm));
+    }
     if (!ok) { r.err = "cannot decode " + o.in; return false; }
     if (pcm.channels < 1 || pcm.data.empty()) { r.err = "empty input"; return false; }
 
@@ -912,6 +983,13 @@ static void usage() {
         "      --port N     web UI port (default 8765)\n"
         "      --dir DIR    let the web UI also convert files from DIR in place\n"
         "      --no-open    do not launch a browser when --web starts\n"
+        "      --stream        raw headerless PCM input; use - for stdin so a\n"
+        "                   live pipe converts as it arrives, e.g.:\n"
+        "                     ffmpeg ... -f s32le - | flac2dsf --stream - \\\n"
+        "                       --pcm-bits 32 --pcm-channels 2 --pcm-rate 48000 out.dsf\n"
+        "      --pcm-bits N     sample width of --stream input: 8/16/24/32 (def 16)\n"
+        "      --pcm-channels N channels of --stream input (default 2)\n"
+        "      --pcm-rate N     sample rate of --stream input (default 44100)\n"
         "  -q, --quiet\n"
         "  -h, --help\n",
         20.0 * std::log10(std::fabs(kJm21DeltaGain)));
@@ -922,6 +1000,7 @@ int main(int argc, char** argv) {
     SetConsoleOutputCP(CP_UTF8);
     Options o;
     int quiet = 0, web = 0, port = 8765, noOpen = 0;
+    int stream = 0, pcmBits = 16, pcmCh = 2, pcmRateIn = 44100;
     std::string dir;
     std::vector<std::string> files;
 
@@ -961,6 +1040,10 @@ else if (a == "--jm21-mode") o.jm21Mode = std::atoi(need("--jm21-mode"));
     else if (a == "--force-stereo") o.forceStereo = true;
         else if (a == "--layout=interleaved") o.planarBlocks = false;
         else if (a == "--standard-rate") o.standardRate = true;
+        else if (a == "--stream") stream = 1;
+        else if (a == "--pcm-bits") pcmBits = std::atoi(need("--pcm-bits"));
+        else if (a == "--pcm-channels") pcmCh = std::atoi(need("--pcm-channels"));
+        else if (a == "--pcm-rate") pcmRateIn = std::atoi(need("--pcm-rate"));
         else if (a == "--web") web = 1;
         else if (a == "--port") port = std::atoi(need("--port"));
         else if (a == "--no-open") noOpen = 1;
@@ -970,6 +1053,7 @@ else if (a == "--jm21-mode") o.jm21Mode = std::atoi(need("--jm21-mode"));
         else files.push_back(f2d_fromLocalCp(a));
     }
 
+    if (stream) { o.streamPcm = true; o.streamBits = pcmBits; o.streamChannels = pcmCh; o.streamRate = pcmRateIn; }
     if (o.L != 64 && o.L != 128 && o.L != 256 && o.L != 512) { std::fprintf(stderr, "error: --rate must be 64/128/256/512\n"); return 2; }
     if (o.shaperOrder < 1 || o.shaperOrder > 8) { std::fprintf(stderr, "error: --shaper must be 1..8\n"); return 2; }
     if (!(o.leak > 0.0 && o.leak <= 1.0)) { std::fprintf(stderr, "error: --leak must be in (0,1]\n"); return 2; }

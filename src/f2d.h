@@ -62,6 +62,13 @@ struct Options {
     std::string jm21DumpPacked;
     std::string jm21DumpPcm;
     bool   noTags = false;
+    // Raw headerless PCM input (--stream): consumed incrementally from a file
+    // or stdin ("-") so a live pipe can be converted without buffering the
+    // whole track.  Format is declared via --pcm-bits/-channels/-rate.
+    bool   streamPcm = false;
+    int    streamBits = 16;
+    int    streamChannels = 2;
+    int    streamRate = 44100;
     // DSF only defines four sample rates: 2822400 / 5644800 / 11289600 /
     // 22579200 Hz, all on a 44100 Hz base. A 48 kHz source would need
     // 48000*L, which no player accepts, so by default the PCM is resampled to
