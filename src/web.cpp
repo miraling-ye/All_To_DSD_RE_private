@@ -51,6 +51,11 @@ h1 span{color:var(--acc)}
 .sub{color:var(--dim);font-size:12.5px}
 .tag{font:11px/1 var(--mono);color:var(--dim);border:1px solid var(--line);border-radius:99px;padding:5px 9px}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:18px;margin-bottom:16px}
+.btn{background:#182231;color:#cfe0f5;border:1px solid var(--line);
+     border-radius:8px;padding:6px 12px;font-size:12.5px;cursor:pointer;}
+.btn:hover{border-color:var(--acc);color:#fff;background:#1d2b3d}
+.btn:active{background:#16243a}
+.row .note{margin-top:6px}
 .drop{border:2px dashed var(--line);border-radius:12px;padding:34px 20px;text-align:center;cursor:pointer;
       transition:.15s;background:linear-gradient(180deg,#141a22,#11161d)}
 .drop:hover{border-color:var(--acc2);background:#151d29}
@@ -141,6 +146,15 @@ code{font-family:var(--mono);font-size:12px;background:var(--panel2);padding:1px
       </select></label>
   </div>
 
+  <div class="row" style="margin-top:12px">
+    <label style="min-width:96px">参数预设</label>
+    <button type="button" class="btn" data-preset="listen">推荐听感</button>
+    <button type="button" class="btn" data-preset="jm21l0">JM21 DSD64</button>
+    <button type="button" class="btn" data-preset="jm21l2">JM21 DSD256</button>
+    <button type="button" class="btn" data-preset="clean">最低失真</button>
+    <div class="note" id="presetNote" style="flex-basis:100%"></div>
+  </div>
+
   <div class="row">
     <label class="chk"><input id="compat" type="checkbox"> 兼容：<code>data</code> 块长度只写净荷</label>
     <label class="chk"><input id="planar" type="checkbox"> 兼容：声道按平面排列（非按帧交织）</label>
@@ -199,6 +213,36 @@ function updTag(){ $('#tagmode').textContent='DSD'+$('#rate').value; updateProto
 function updateProto(){ const L=+$('#rate').value, t=+$('#taps').value||16; $('#proto').textContent=(L*t)+' 抽头原型'; }
 $('#rate').addEventListener('change',updTag);
 $('#taps').addEventListener('input',updateProto); updTag();
+
+/* ---- parameter presets ---------------------------------------------------
+   Built from measured behaviour (REVERSE_ENGINEERING.md sec.107.3, sec.110):
+   the default FIR path NEEDS -3 dB + 0.05 dither; the --jm21 path needs
+   0 dB / no dither to stay byte-exact with the firmware.  Mixing them up is
+   what made the FIR output hiss and sound hoarse.                        */
+const PRESETS = {
+  listen: { rate:'64', shaper:'4', leak:'0.60', taps:'16', gain:'-3',  dither:'0.05',
+            jm21:false, jm21mode:'0',
+            note:'推荐听感（FIR 路径）：默认 -3 dB + 0.05 抖动。滤波过冲约 1.9 dB，0 dB 会让瞬态压过 1-bit 级；抖动抑制量化极限环。' },
+  jm21l0: { rate:'64', shaper:'4', leak:'0.60', taps:'16', gain:'0',   dither:'0',
+            jm21:true,  jm21mode:'0',
+            note:'JM21 真实路径 level 0（设备默认档）：DSD64 2.8224 MHz，8 抽头，0 dB 无抖动，与固件逐字节一致。' },
+  jm21l2: { rate:'256', shaper:'4', leak:'0.60', taps:'16', gain:'0',   dither:'0',
+            jm21:true,  jm21mode:'2',
+            note:'JM21 真实路径 level 2（高档位）：DSD256 11.2896 MHz，4 抽头，0 dB 无抖动。' },
+  clean:  { rate:'256', shaper:'4', leak:'0.60', taps:'64', gain:'-3',  dither:'0.05',
+            jm21:false, jm21mode:'0',
+            note:'最低失真（较慢）：DSD256 + 64 每相抽头，整形噪声推得更高、带内更好，文件约 4 倍。' },
+};
+function applyPreset(name){
+  const p = PRESETS[name]; if(!p) return;
+  $('#rate').value = p.rate; $('#shaper').value = p.shaper;
+  $('#leak').value = p.leak;   $('#taps').value = p.taps;
+  $('#gain').value = p.gain;   $('#dither').value = p.dither;
+  $('#jm21').checked = p.jm21; $('#jm21mode').value = p.jm21mode;
+  $('#presetNote').textContent = p.note;
+  updTag(); render();
+}
+$$('[data-preset]').forEach(b=>b.addEventListener('click',()=>applyPreset(b.dataset.preset)));
 
 function opts(){
   const g=parseFloat($('#gain').value)||0;
