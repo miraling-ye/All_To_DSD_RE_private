@@ -152,6 +152,13 @@ if __name__ == "__main__":
                 results.append(("3", gate3_verify()))
         results.append(("2c", gate2c_no_bitrev()))
         results.append(("4", golden_inventory()))
+    # GATE 5b: FIR (default) path byte-exact regression
+    g5b = subprocess.run([sys.executable, os.path.join(ROOT, "gate5_fir.py")],
+                          capture_output=True, text=True)
+    tail = [l for l in g5b.stdout.splitlines() if "GATE 5b" in l]
+    print(tail[-1] if tail else "GATE 5b  FIR path regression           : " + FAIL)
+    results.append(("5b", g5b.returncode == 0 and bool(tail) and "PASS" in tail[-1]))
+
     print()
     failed = [g for g, ok in results if not ok]
     if failed:
