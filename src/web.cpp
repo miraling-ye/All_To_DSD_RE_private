@@ -109,9 +109,9 @@ code{font-family:var(--mono);font-size:12px;background:var(--panel2);padding:1px
   <div class="grid" style="margin-top:18px">
     <div><label>DSD 速率</label>
       <select id="rate">
-        <option value="64" selected>DSD64 &middot; 2.8224 MHz</option>
+        <option value="64">DSD64 &middot; 2.8224 MHz</option>
         <option value="128">DSD128 &middot; 5.6448 MHz</option>
-        <option value="256">DSD256 &middot; 11.2896 MHz</option>
+        <option value="256" selected>DSD256 &middot; 11.2896 MHz</option>
         <option value="512">DSD512 &middot; 22.5792 MHz</option>
       </select></div>
     <div><label>噪声整形阶数</label>

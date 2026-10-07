@@ -33,7 +33,7 @@ def sha(b):
     return hashlib.sha256(b).hexdigest()
 
 
-def pad(b):
+def pad4096(b):
     n = len(b) + (-len(b)) % BLOCK
     return bytes(b) + b"\x00" * (n - len(b))
 
@@ -72,7 +72,11 @@ def main():
             # --gain 0dB and -d 0 are REQUIRED for byte-exactness against the
             # firmware: the device applies no digital gain and no dither on this
             # path.  These are exactly the two drifts GATE 5 is meant to catch.
+            # -r 64 explicitly: this gate checks CONTENT correctness against
+            # the firmware golden vectors, which were captured at DSD64; the
+            # default rate is a separate concern (DSD256 since 2026-10-07).
             r = subprocess.run([EXE, "--jm21", "--jm21-mode", str(mode),
+                                "-r", "64",
                                 "--arg6", "0", "--gain", "0dB", "-d", "0",
                                 wav, dsf],
                                capture_output=True, text=True)
@@ -87,7 +91,11 @@ def main():
             # The device's own DSF exports store the [A][B] byte-interleaved
             # wire stream VERBATIM (verified against a device-generated file,
             # sec.101).  Expected payload = interleave(pad(A), pad(B)).
-            exp_cpp = pad(A_ref) + pad(B_ref)      # channel-planar
+            # Per-channel 4096-byte blocks, A block then B block.  NOTE: with
+            # only one block per channel this equals the frame-interleaved
+            # form, so it cannot detect a broken transposeData() -- hence the
+            # multi-block case below (sec.114).
+            exp_cpp = pad4096(A_ref) + pad4096(B_ref)
 
             for layer, got, want in (("A/B", (A01, B01), None),
                                      ("packed", P_py, P_fw),

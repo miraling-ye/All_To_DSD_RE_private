@@ -16,7 +16,7 @@
 #include <string>
 
 struct Options {
-    int    L = 64;              // DSD multiplier: 64 / 128 / 256 / 512
+    int    L   = 256;                 // DSD256 is the default output rate              // DSD multiplier: 64 / 128 / 256 / 512
     int    shaperOrder = 4;     // NTF order (number of error taps), 1..8
     int    taps = 16;           // interpolator taps per phase
     double beta = 9.0;          // Kaiser window beta

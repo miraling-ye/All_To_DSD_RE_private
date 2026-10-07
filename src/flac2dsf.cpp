@@ -1315,7 +1315,12 @@ int main(int argc, char** argv) {
         else if (a == "-r" || a == "--rate") o.L = std::atoi(need("--rate"));
         else if (a == "-s" || a == "--shaper") o.shaperOrder = std::atoi(need("--shaper"));
         else if (a == "-l" || a == "--leak") o.leak = std::atof(need("--leak"));
-        else if (a == "--jm21") { o.jm21 = true; o.planarBlocks = true; }
+        else if (a == "--jm21") { o.jm21 = true; /* packed stream is already
+            [A][B] byte-interleaved (firmware wire order), so the DSF data
+            area must stay frame-interleaved.  Forcing planarBlocks here
+            made the JM21 presets play at the wrong pitch/speed with noise
+            (measured: 966 Hz instead of 1000 Hz on a 1 kHz tone,
+            RE doc sec.114).  --layout still applies when given. */ }
         else if (a == "--fir") o.jm21 = false;
         else if (a == "--arg6") o.arg6 = std::atoi(need("--arg6"));
 else if (a == "--jm21-mode") o.jm21Mode = std::atoi(need("--jm21-mode"));
