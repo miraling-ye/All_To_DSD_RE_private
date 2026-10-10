@@ -10524,3 +10524,162 @@ r= 64 jm21=1   88200 Hz -> 链上 PCM  88200 Hz -> 24-bit WAV
 r= 64 jm21=0   88200 Hz -> 链上 PCM  44100 Hz -> 24-bit WAV
 r=256 jm21=1   88200 Hz -> 链上 PCM 352800 Hz -> 1-bit 11289600 Hz
 ```
+## 122. 独占 DSD 输出：WASAPI 独占链路全面复核（2026-10-11）
+
+### 122.0 起因
+
+此前把「所有渲染端点 `Initialize` 均失败」归因于 MinGW-w64 的 COM 头有缺陷，于是手写了一整套接口声明去绕开。本节用独立参考实现推翻了这个前提，并顺带挖出五个真 bug。
+
+### 122.1 方法论：建立不共享任何代码的参考实现
+
+用 **MSVC 2022 Community + Windows Kits 10.0.26100 真头文件**新写了两个工具，与 `src/flac2dsf.cpp` 无任何共享代码：
+
+- `tools/sdk_ref.cpp` —— 枚举端点、按 mix format 开共享、按 DSD 速率×位深开独占
+- `tools/sdk_excl.cpp` —— 报提权状态，对 4 档 DSD 速率 × 9 种采样形状做 `IsFormatSupported` 矩阵
+
+结论（JM21 measured）：**minGW-w64 的 `IAudioClient`、`IMMDevice`、`IAudioClient2`、`AudioClientProperties` 与真 SDK 的 vtable 和结构体布局逐字一致**，包括 `OpenPropertyStore(DWORD, IPropertyStore**)` 只有两个参数、`GetId(LPWSTR*)` 是指针的指针、`SetClientProperties(const AudioClientProperties*)` 单参数且排在 `IsOffloadCapable` 之后。
+
+> 这直接推翻了本项目两条注释里的前提：「MinGW 少了 REFIID 参数所以要重声明」「MinGW 的 SetClientProperties 签名是错的所以要重声明」。**重声明本身就是 bug 来源，MinGW 是对的。**
+
+### 122.2 被写错的常量（JM21 measured）
+
+`FACILITY_AUDCLNT = 2185 = 0x889`，故 `AUDCLNT_ERR(n) = 0x88890000 | n`。
+
+| 名称 | 本项目曾用 | 真值 |
+|---|---|---|
+| `AUDCLNT_E_INVALID_DEVICE_PERIOD` | 注释写成 `0x80004003` | `0x88890020` |
+| `AUDCLNT_E_EXCLUSIVE_MODE_NOT_ALLOWED` | 标注成 `0x8889000F` | `0x8889000E` |
+| `AUDCLNT_E_ENDPOINT_CREATE_FAILED` | 被当成 EXCLUSIVE_NOT_ALLOWED | `0x8889000F` |
+| `AUDCLNT_STREAMOPTIONS_RAW` | `0x4` | `0x1` |
+| `AUDCLNT_STREAMOPTIONS_MATCH_FORMAT` | `0x1` | `0x2` |
+
+`0x80004003` 是 `E_POINTER`，与设备周期毫无关系。因为注释里写错了常量，探测代码里那段「若返回 INVALID_DEVICE_PERIOD 就爬周期阶梯」的分支**从来没有被触发过**——它拿真实值 `0x88890020` 去比，拿到的是 `E_POINTER`。一个从未执行过的分支，被当成了三条已排除假设的依据。
+
+### 122.3 修掉的五个真 bug
+
+1. **`IDevOpenReal` 多传一个 REFIID**
+   真接口 `OpenPropertyStore(DWORD, IPropertyStore**)`，自声明里加了 REFIID。参数错位导致 `IPropertyStore*` 落进 `REFIID` 位置，`&ps` 进了 `DWORD` 位置——**这正是所有端点名长期显示 `?` 的原因**。删除整个自声明接口，改用 MinGW 原生 API。修复后 `扬声器 (FiiO M series)`、`耳机 (iBasso-DC03-Pro)` 等名字全部恢复。
+
+2. **`--probe` 用 `nullptr` 当 `pFormat`**
+   注释里写着「传 nullptr 等于用端点自己的 mix format，没有驱动会拒绝」。**这是错的**：Windows 11 对 `pFormat == nullptr` 一律回 `E_POINTER (0x80004003)`。真 SDK 参考实现复现了完全相同的 `E_POINTER`，并在改传 mix format 后立即成功。
+   → `PCM reachable on 0 / 6` 变成 `6 / 6`。所谓「设备端点状态异常」从来不存在，是探测函数自己写错了。
+
+3. **`IRealClient2` 槽位顺序与签名都错**
+   真 vtable：`IsOffloadCapable` → `SetClientProperties(const AudioClientProperties*)` → `GetBufferSizeLimits`。
+   自声明把 `SetClientProperties` 排在**首位**，并且给它一个 `(WAVEFORMATEXTENSIBLE*, DWORD)` 二元组签名——那个签名属于 `IAudioClient3`，不是 `IAudioClient2`。
+   结果 `c2->SetClientProperties(&fx, kOptsMatchFormat)` 实际调用的是 `IsOffloadCapable`，把 `AUDIO_STREAM_CATEGORY` 当指针传、把 `DWORD 1` 当 `BOOL*` 传出，即**向地址 0x1 写入**。路径 A「IAudioClient2 独占」从来没真正跑过。
+
+4. **`Initialize` 第二个参数是 `AUDCLNT_STREAMFLAGS_*`，没有 raw 位**
+   `AUDCLNT_STREAMFLAGS_*` 全部是 `0x00010000` 及以上量级（LOOPBACK `0x20000`、EVENTCALLBACK `0x40000`、AUTOCONVERTPCM `0x80000000`），**不存在 raw 标志**。把 `AUDCLNT_STREAMOPTIONS_RAW (0x1)` 当 StreamFlags 传，落在未分配位上，返回 `AUDCLNT_E_INVALID_STREAM_FLAG (0x88890021)`。
+   RAW 模式**只能**通过 `SetClientProperties` 的 `Options` 字段传达，随后 `Initialize` 的 StreamFlags 必须是 0。
+
+5. **`LoopbackCapture` 栈上越界写**（gcc `-Wstringop-overflow` 抓到）
+   ```cpp
+   WAVEFORMATEX fx;                                  // 18 字节
+   WAVEFORMATEXTENSIBLE* fx2 = (WAVEFORMATEXTENSIBLE*)&fx;
+   fx2->SubFormat = kSubtypeIeeeFloat;               // 写 offset 32..39
+   ```
+   `dwChannelMask`（offset 20）和 `SubFormat`（offset 32..39）都写出了对象。**这条正是「接管系统音频」回环采集路径**。已改为直接声明 `WAVEFORMATEXTENSIBLE`。
+   同时该处传了 `AUDCLNT_STREAMFLAGS_EVENTCALLBACK` 却全程轮询 `GetNextPacketSize`、从不 `SetEventHandle`——两个自相矛盾，会回 `AUDCLNT_E_EVENTHANDLE_NOT_SET`。已去掉 EVENTCALLBACK。
+
+### 122.4 独占实测结果（JM21 measured）
+
+| 条件 | 结果 |
+|---|---|
+| 非提权，`IsFormatSupported(EXCLUSIVE)` 矩阵 | 6/6 端点 **0 / 36** 接受 |
+| **提权后**（`member of Administrators: YES`，实测已确认） | 仍 **0 / 36** |
+| 共享模式矩阵 | 28 / 36 接受 |
+| FiiO `SetClientProperties(Options=RAW)` | **成功**（VoiceMeeter/NVIDIA 回 `0x88890027 RAW_MODE_UNSUPPORTED`） |
+| FiiO `Initialize(EXCLUSIVE)` bits=1 | `E_INVALIDARG` |
+| FiiO `Initialize(EXCLUSIVE)` bits=8 | `AUDCLNT_E_UNSUPPORTED_FORMAT` |
+
+设备识别：FiiO M series = 渲染端点 `[2]`，接口 `{5604378c-2cc8-4981-9970-52083cfeb973}`，mix 速率 384000 Hz，驱动 `oem164.inf` (VID_2972)。
+
+### 122.5 当前阻塞与下一步
+
+**管理员权限不是阻塞项**——提权前后结果逐字节一致。因此剩下的解释是设备级「允许应用程序独占控制此设备」开关关闭（mmsys.cpl → 设备属性 → 高级），这是驱动/策略层拒绝，客户端无法绕过。
+
+下一步需要在真机上打开该开关后重测 `Initialize`。在此之前，FiiO 对 RAW 的接受说明**格式侧已经打通**，剩下的是权限开关 + DSD 编码形状（`wBitsPerSample=1` 配 `nBlockAlign=channels` 在描述上自相矛盾：按 1 bit 算 `nAvgBytesPerSec` 应为 `rate*channels/8`，当前代码用的是 `rate*channels`，等效于在 DSD 速率上声明 8-bit PCM）——这两点需要一并重测。
+
+> 证据强度说明：122.1–122.4 均为 JM21 measured（真 SDK 参考实现与提权实测）。122.5 中「设备级独占开关」是 reverse-engineered model simulation，尚未通过打开该开关后重测证实。
+## 124. FIR @48k 流式与批处理分叉：重采样器抽头数写错（+ 门禁覆盖空洞）
+
+### 124.0 触发
+
+为验证第 122 节之后的改动，往 `gate6_stream.py` 补了 `FIR DSD256 @48k` 与 `FIR DSD512 @48k` 两个用例（此前 `CASES` 里**只有 44.1 kHz 的 FIR 用例**）。新用例直接 FAIL，且**六种 chunk 尺寸全部一致地 FAIL**——chunk 无关说明不是分块逻辑的问题。
+
+### 124.1 差异形态
+
+直接比对两份产物的原始字节（`tools/cmp_hdr.py`）：
+
+```
+off 12 total size         stream=28229724     batch=28229724      一致
+off 56 rate               stream=11289600     batch=11289600      一致
+off 64 sample count       stream=112890368    batch=112892416      不一致
+off 72 block size         stream=4096         batch=4096          一致
+off 84 data chunk size    stream=28229644     batch=28229644      一致
+payload 首差位置: 320
+```
+
+总长一致、载荷前 2560 位逐位相同、之后分叉，且差异随 chunk 尺寸无关——这是**滤波器本身不同**的典型形态，不是计数或分块错位。
+
+### 124.2 根因：两条路径用了不同的每相抽头数
+
+| 路径 | 批处理 `convertFile()` | 流式 `streamDsfOpen()` |
+|---|---|---|
+| `--jm21` | `resamplePCM(..., 48, 0.96, o.beta)` | `rs.design(..., 48, 0.96, o.beta)` |
+| FIR / `--standard-rate` | `resamplePCM(..., **32**, 0.96, o.beta)` | `rs.design(..., **48**, 0.96, o.beta)` |
+
+流式侧把 48 **无条件**写死，没有跟随批处理的分支。修法：
+
+```cpp
+const int tapsPerPhase = o.jm21 ? 48 : 32;
+rs.design(pcmRate / g, srcRate / g, tapsPerPhase, 0.96, o.beta);
+```
+
+### 124.3 为什么这个 bug 能活这么久
+
+三个条件同时成立，它就完全隐形：
+
+1. **44.1 kHz 源不重采样**——`planRate(44100,...)` 得到 44100，`resampling == false`，`rs.design()` 根本不被调用。门禁里所有 FIR 用例都是 44.1 kHz。
+2. **jm21 分支两边都是 48**，写死 48 恰好与批处理一致。
+3. **`jm21 @48k` 用例存在但走 jm21 分支**，验证不了 FIR 分支。
+
+于是"6 路径 × 6 chunk 全绿"和"FIR @48k 差 3.49%"可以同时为真。
+
+### 124.4 顺带修掉：`--keep-rate` 在流式路径被静默忽略
+
+批处理是 `if (o.jm21) {...} else if (o.standardRate) { planRate(...); 重采样 } else { /* 不重采样，只警告 */ }`。
+流式原来是 `else if (pcmRate <= 0) { planRate(...); }`，**无条件**执行。于是 `--keep-rate`（令 `standardRate=false`）对批处理生效、对流式不生效，两条路径会产出不同速率的文件。已改为 `else if (o.standardRate && pcmRate <= 0)`。
+
+### 124.5 另一处：`StreamingDecimator::finish()` 的补零
+
+批处理 `Resampler::run()` 在求和前做尾端钳位 `jlo = max(0, q - last)`（`last = nIn-1`），窗口伸到信号之外的抽头按 0 处理；而流式 `finish()` 原本只 `push_back(0.0)` 补到目标长度，**没有计算那批尾部输出**。已改为按同一钳位逐个求值。
+
+> **但这一处没有实测支撑，必须说清**：编译了一份把 `finish()` 还原成补零版本的对照程序（`tools/ab_prefix.py`，产物已归档到 `.bak/ab_scratch/`），两者跑同一条 `--wave-out` 路径，输出**全字节一致**。原因是 `wavOut` 的抽取器取 `L=1, M=64`，`push()` 已经多吐一帧，`finish()` 的补零 `while` 根本不进入，随后 `out.resize()` 把多出的一帧截掉，结果与 `run()` 恰好相同。
+>
+> 结论：这是一处**按源码检查做的正确性加固**（现在与 `run()` 的钳位完全一致），不是已测出的缺陷。此前怀疑第 119 节「输出逐字节一致」的结论为假，**该怀疑不成立**——那条结论是对的。
+
+### 124.6 验证（JM21 measured）
+
+```
+jm21 DSD256             11289600 Hz  112889920 smp/ch   PASS  1/3/999/1024/4096/5000 全 ok
+jm21 DSD256 @48k        11289600 Hz  112890368 smp/ch   PASS  全 ok
+jm21 DSD512             22579200 Hz  225779776 smp/ch   PASS  全 ok
+jm21 mode2 DSD256       11289600 Hz  112889920 smp/ch   PASS  全 ok
+FIR DSD256              11289600 Hz  112896000 smp/ch   PASS  全 ok
+FIR DSD512              22579200 Hz  225792000 smp/ch   PASS  全 ok
+FIR DSD256 @48k         11289600 Hz  112892416 smp/ch   PASS  全 ok
+FIR DSD512 @48k         22579200 Hz  225784832 smp/ch   PASS  全 ok
+
+GATE 6 (streaming DSF == batch DSF, chunk-size independent): PASS
+```
+
+`FIR DSD256 @48k` 的采样数 `112,892,416` 与第 124.1 节直接从批处理产物头部读到的值一致。
+GATE 5 PASS，GATE 5b PASS（均在最终二进制上重跑）。
+
+### 124.7 教训
+
+「门禁全绿」不等于「路径全绿」。这次六条用例里有四条与出问题的代码路径无关，而**唯一会走那条路径的用例根本不存在**。新增覆盖应当以「哪条代码路径没被执行过」为准，而不是以「测了几组参数」为准——尤其当不同分支使用不同的魔法数字时。
+
+> 证据强度：§124.1–124.4 为 JM21 measured（原始字节比对 + 门禁）；§124.5 中 `finish()` 的不一致为源码检查，其**无实测差异**已由 A/B 对照实测确认。

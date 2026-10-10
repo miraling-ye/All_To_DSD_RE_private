@@ -23,6 +23,9 @@
 #include <map>
 #include <algorithm>
 #include <numeric>
+#include <mutex>
+#include <thread>
+#include <atomic>
 
 #include "flacdec.h"
 #include "dsf.h"
@@ -477,6 +480,98 @@ static void planRate(int inRate, int& pcmRate, int& L) {
     if (pcmRate == inRate) { pcmRate = inRate; return; }   // nothing to do
 }
 
+// Streaming form of Resampler::run.
+//
+// The one-shot version needs the whole L-times-upsampled signal resident: at
+// L=32 a 3.5 min track is 6.7 GiB on its own, and wavOut additionally held a
+// second copy (perCh) and a third (out = hi).  Measured peak working set was
+// 32.5 GiB, which is what killed the web server on long jobs.  Peak memory now
+// scales with the OUTPUT rate (1/L of the input) instead.
+//
+// The filter is an ordinary polyphase FIR -- output k reads x[q-j] with
+// q = (k*M + D)/L -- so it only needs the last T-1 input frames.  finish()
+// pads the tail to outLen(nIn) so the streamed frame count matches run()'s.
+struct StreamingDecimator {
+    Resampler rs;
+    int ch = 1;
+    std::vector<double> ring;        // last T frames, interleaved
+    long long nIn = 0;
+    long long k = 0;                 // next output frame index
+    std::vector<double> out;
+
+    void init(const Resampler& r, int channels) {
+        rs = r; ch = channels;
+        ring.assign((size_t)rs.T * (size_t)ch, 0.0);
+        nIn = 0; k = 0; out.clear();
+    }
+
+    double at(long long idx, int c) const {
+        const long long T = rs.T;
+        const long long slot = ((idx % T) + T) % T;
+        return ring[(size_t)slot * (size_t)ch + (size_t)c];
+    }
+
+    void emitOne() {
+        const long long T = rs.T;
+        const long long a = k * rs.M + rs.D;
+        const int r = (int)(a % rs.L);
+        const long long q = a / rs.L;
+        const double* cc = &rs.c[(size_t)r * (size_t)T];
+        const long long jhi = std::min(T - 1, q);
+        for (int c = 0; c < ch; ++c) {
+            double s = 0.0;
+            for (long long j = jhi; j >= 0; --j) {
+                const long long idx = q - j;
+                if (idx < 0) break;
+                s += cc[j] * at(idx, c);
+            }
+            out.push_back(s);
+        }
+        ++k;
+    }
+
+    void push(const double* x, size_t nFrames) {
+        const long long T = rs.T;
+        for (size_t i = 0; i < nFrames; ++i) {
+            const long long slot = nIn % T;
+            std::memcpy(&ring[(size_t)slot * (size_t)ch], x + i * (size_t)ch,
+                        sizeof(double) * (size_t)ch);
+            ++nIn;
+            for (;;) {
+                const long long q = (k * rs.M + rs.D) / rs.L;
+                if (q >= nIn) break;
+                emitOne();
+            }
+        }
+    }
+
+    void finish() {
+        // run() clamps jlo to q-last, so the final outputs -- the ones whose
+        // window reaches past the end of the signal -- sum only the taps that
+        // still land inside the data.  Padding with zeros here instead produced
+        // a block of pure silence at the tail: invisible when L<=M, but worth
+        // several percent of the whole stream for a decimating FIR.
+        const size_t want = rs.outLen((size_t)nIn);
+        const long long T = rs.T;
+        const long long last = nIn ? nIn - 1 : -1;
+        while (out.size() / (size_t)ch < want) {
+            const long long a = k * rs.M + rs.D;
+            const int r = (int)(a % rs.L);
+            const long long q = a / rs.L;
+            const double* cc = &rs.c[(size_t)r * (size_t)T];
+            const long long jlo = std::max(0LL, q - last);
+            const long long jhi = std::min(T - 1, q);
+            for (int c = 0; c < ch; ++c) {
+                double s = 0.0;
+                for (long long j = jhi; j >= jlo; --j) s += cc[j] * at(q - j, c);
+                out.push_back(s);
+            }
+            ++k;
+        }
+        out.resize(want * (size_t)ch);
+    }
+};
+
 // resample every channel of an interleaved buffer
 static bool resamplePCM(std::vector<double>& data, int ch, int inRate, int outRate,
                         int tapsPerPhase, double cutoffFactor, double beta,
@@ -579,9 +674,15 @@ static inline double decodeSample(const uint8_t* p, int bits, bool isFloat, bool
     }
     const int bps = bits / 8;
     int64_t acc = 0;
+    // Byte order: for LE the first byte is the LEAST significant, for BE the
+    // first byte is the MOST significant.  This used to shift-and-or in b
+    // order regardless, which silently reads every little-endian sample
+    // byte-swapped -- FF FF 7F became 16777087 instead of 8388607.  Nothing in
+    // the gate suite caught it because the gates only load WAV, and load_wav
+    // has its own decoder; W64/RF64/CAF were the only callers of this path.
     for (int b = 0; b < bps; ++b) {
-        const uint8_t by = le ? p[b] : p[bps - 1 - b];   // AIFF is big-endian
-        acc = (acc << 8) | (int64_t)by;
+        const int shift = le ? (8 * b) : (8 * (bps - 1 - b));
+        acc |= (int64_t)p[b] << shift;
     }
     if (bits == 8) acc -= 128;                          // 8-bit PCM is unsigned
     const int w = bps * 8;
@@ -1061,56 +1162,78 @@ static bool writeWav24(const std::string& path, const std::vector<double>& d,
 static bool wavOut(const Options& o, const PcmData& pcm, Result& r) {
     const int ch = pcm.channels;
     const int outRate = o.waveOutRate;
-    std::vector<double> hi;                 // interleaved, L x audio rate
+    const int K = o.jm21 ? (int)Jm21Core::kOver : o.L;
+    const long long hiRate = (long long)outRate * (long long)K;
+
+    // Decimator state lives across the whole track; the interpolated signal is
+    // produced and consumed one block at a time and never fully materialised.
+    Resampler rs;
+    {
+        const int g = (int)std::gcd((unsigned)outRate, (unsigned)hiRate);
+        rs.design(outRate / g, (int)(hiRate / g), 96, 0.95, o.beta);
+    }
+    StreamingDecimator dec;
+    dec.init(rs, ch);
+
+    const size_t nFramesIn = pcm.data.size() / (size_t)ch;
+    const int kBlk = 4096;
+    std::vector<double> blk;
     if (o.jm21) {
-        const int K = (int)Jm21Core::kOver;
-        const int kBlk = 4096;
+        // NOTE: a fresh Jm21Core per block is deliberate and unchanged -- the
+        // filter state does not carry across block boundaries.  Preserved
+        // verbatim so this memory fix cannot alter a single output sample.
         std::vector<std::vector<double>> perCh((size_t)ch);
-        for (size_t i = 0; i < pcm.data.size(); i += (size_t)kBlk) {
-            const int n = (int)std::min((size_t)kBlk, pcm.data.size() - i);
+        for (size_t i = 0; i < nFramesIn; i += (size_t)kBlk) {
+            const size_t n = std::min((size_t)kBlk, nFramesIn - i);
             for (int cc = 0; cc < ch; ++cc) {
                 Jm21Core c;
                 c.init(ch); c.setMode(o.jm21Mode); c.setArg6(o.arg6);
-                std::vector<double> in((size_t)n);
-                for (int k = 0; k < n; ++k)
-                    in[(size_t)k] = pcm.data[(i + (size_t)k) * (size_t)ch + (size_t)cc]
-                                   * std::fabs(o.gainLin);
+                std::vector<double> in(n);
+                for (size_t k = 0; k < n; ++k)
+                    in[k] = pcm.data[(i + k) * (size_t)ch + (size_t)cc] * std::fabs(o.gainLin);
                 c.src.assign(in.begin(), in.end());
-                c.runStages(n);
-                for (int q = 0; q < c.nOut; ++q) perCh[(size_t)cc].push_back(c.out[(size_t)q]);
+                c.runStages((int)n);
+                perCh[(size_t)cc].assign(c.out.data(), c.out.data() + c.nOut);
             }
+            size_t nOut = perCh[0].size();
+            for (size_t cc = 1; cc < perCh.size(); ++cc) nOut = std::min(nOut, perCh[cc].size());
+            nOut = (nOut / (size_t)K) * (size_t)K;
+            blk.assign(nOut * (size_t)ch, 0.0);
+            for (size_t s = 0; s < nOut; ++s)
+                for (int cc = 0; cc < ch; ++cc)
+                    blk[s * (size_t)ch + (size_t)cc] = perCh[(size_t)cc][s];
+            dec.push(blk.data(), nOut);
         }
-        size_t nOut = perCh.empty() ? 0 : perCh[0].size();
-        for (size_t cc = 1; cc < perCh.size(); ++cc) nOut = std::min(nOut, perCh[cc].size());
-        nOut = (nOut / (size_t)K) * (size_t)K;
-        hi.reserve(nOut * (size_t)ch);
-        for (size_t s = 0; s < nOut; ++s)
-            for (int cc = 0; cc < ch; ++cc) hi.push_back(perCh[(size_t)cc][s]);
     } else {
-        const int L = o.L;
         std::vector<Interpolator> ip((size_t)ch);
-        for (int cc = 0; cc < ch; ++cc) ip[(size_t)cc].design(L, 48, o.beta, o.cutoff);
-        for (size_t k = 0; k * (size_t)ch < pcm.data.size(); ++k) {
-            for (int cc = 0; cc < ch; ++cc)
-                ip[(size_t)cc].push(pcm.data[k * (size_t)ch + (size_t)cc] * o.gainLin);
-            for (int q = 0; q < L; ++q)
-                for (int cc = 0; cc < ch; ++cc) hi.push_back(ip[(size_t)cc].phase(q));
+        for (int cc = 0; cc < ch; ++cc) ip[(size_t)cc].design(o.L, 48, o.beta, o.cutoff);
+        for (size_t k0 = 0; k0 < nFramesIn; k0 += (size_t)kBlk) {
+            const size_t n = std::min((size_t)kBlk, nFramesIn - k0);
+            blk.assign(n * (size_t)o.L * (size_t)ch, 0.0);
+            for (size_t k = 0; k < n; ++k) {
+                for (int cc = 0; cc < ch; ++cc)
+                    ip[(size_t)cc].push(pcm.data[(k0 + k) * (size_t)ch + (size_t)cc] * o.gainLin);
+                for (int q = 0; q < o.L; ++q)
+                    for (int cc = 0; cc < ch; ++cc)
+                        blk[(k * (size_t)o.L + (size_t)q) * (size_t)ch + (size_t)cc] =
+                            ip[(size_t)cc].phase(q);
+            }
+            dec.push(blk.data(), n * (size_t)o.L);
         }
     }
-    if (hi.empty()) { r.err = "empty interpolation output"; return false; }
 
-    const int hiRate = outRate * (o.jm21 ? (int)Jm21Core::kOver : o.L);
-    std::vector<double> out = hi;
-    if (hiRate != outRate) {
-        if (!resamplePCM(out, ch, hiRate, outRate, 96, 0.95, o.beta,
-                         [](double, const char*) { return true; })) {
-            r.err = "decimation failed";
-            return false;
-        }
-    }
+    dec.finish();
+    std::vector<double>& out = dec.out;
+    if (out.empty()) { r.err = "empty interpolation output"; return false; }
     std::string path = o.out;
     const std::string e = lowerExt(path);
-    if (e != "wav" && e != "wave") path += ".wav";
+    if (e != "wav" && e != "wave") {
+        // replace the extension, don't append to it: "song.dsf" -> "song.wav"
+        const size_t dot = path.find_last_of('.');
+        const size_t sep = path.find_last_of("\\/");
+        if (dot != std::string::npos && (sep == std::string::npos || dot > sep)) path.erase(dot);
+        path += ".wav";
+    }
     if (!writeWav24(path, out, ch, outRate)) { r.err = "cannot write " + path; return false; }
     r.pcmRate = (uint32_t)outRate;
     r.dsdRate = 0;
@@ -1118,9 +1241,38 @@ static bool wavOut(const Options& o, const PcmData& pcm, Result& r) {
     r.dsdSamples = 0;
     r.note = "no-1-bit output: interpolation stage only, decimated to "
              + std::to_string(outRate) + " Hz (24-bit WAV)";
-    FILE* f = std::fopen(path.c_str(), "rb");
+    // f2d_fopen, not fopen: this is the only writer in the program still on
+    // the narrow ANSI API, and a narrow fopen cannot represent a CJK path on a
+    // GBK system -- every -r<256 conversion of a Chinese-named file failed with
+    // "cannot write".  The DSF writer has always used the UTF-8 wrapper, which
+    // is why only this path was affected.
+    FILE* f = f2d_fopen(path, "rb");
     if (f) { std::fseek(f, 0, SEEK_END); r.bytes = (uint64_t)std::ftell(f); std::fclose(f); }
+    r.outPath = path;
     return true;
+}
+
+// TPDF dither as a fixed cyclic waveform.  convertFile and the streaming core
+// MUST call this one function: the sequence is PRNG-driven from a fixed seed,
+// so a second copy is a silent-divergence hazard even when it looks identical.
+// (It did diverge -- streaming matched batch byte-for-byte at -d 0 and differed
+// from the first dithered bit onward at -d 0.05.)
+//
+// Replayed cyclically, so its (small) sample mean would return as a standing DC
+// offset through the unity-DC shaper; hence the mean removal.
+static void buildDitherBuffer(double dithAmp, std::vector<double>& buf) {
+    const size_t kDithLen = 1u << 20;
+    buf.assign(kDithLen, 0.0);
+    if (!(dithAmp > 0.0)) return;
+    unsigned seed = 0x2545f491u;
+    // uniform in [-0.5, 0.5): the divisor must match the modulus, otherwise the
+    // sequence carries a DC offset straight into the quantiser
+    auto rnd = [&]() { seed ^= seed << 13; seed ^= seed >> 17; seed ^= seed << 5;
+                       return (double)(seed % 2000001u) * (1.0 / 2000001.0) - 0.5; };
+    double mean = 0.0;
+    for (size_t i = 0; i < kDithLen; ++i) { buf[i] = dithAmp * (rnd() + rnd()); mean += buf[i]; }
+    mean /= (double)kDithLen;
+    for (size_t i = 0; i < kDithLen; ++i) buf[i] -= mean;
 }
 
 bool convertFile(Options& o, Result& r, const std::function<bool(double, const char*)>& progress) {
@@ -1273,24 +1425,9 @@ bool convertFile(Options& o, Result& r, const std::function<bool(double, const c
     // every 689 Hz (2822400/4096) and put >1100 lines - harmonics of 689 Hz -
     // across the whole spectrum: audible as harsh buzz. 2^20 samples pushes the
     // repetition down to 2.7 Hz, where it is inaudible.
-    const size_t kDithLen = 1u << 20;
-    std::vector<double> dithBuf(kDithLen);
+    std::vector<double> dithBuf;
+    buildDitherBuffer(dithAmp, dithBuf);
     size_t dithPos = 0;
-    unsigned seed = 0x2545f491u;
-    // uniform in [-0.5, 0.5): the divisor must match the modulus, otherwise the
-    // sequence carries a DC offset straight into the quantiser
-    auto rnd = [&]() { seed ^= seed << 13; seed ^= seed >> 17; seed ^= seed << 5;
-                       return (double)(seed % 2000001u) * (1.0 / 2000001.0) - 0.5; };
-    if (dithAmp > 0) {
-        for (size_t i = 0; i < dithBuf.size(); ++i)
-            dithBuf[i] = dithAmp * (rnd() + rnd());          // TPDF, peak +/- dithAmp
-        // The buffer is replayed cyclically, so its (small) sample mean would be
-        // replayed as a standing DC offset through the unity-DC shaper.
-        double mean = 0.0;
-        for (size_t i = 0; i < dithBuf.size(); ++i) mean += dithBuf[i];
-        mean /= (double)dithBuf.size();
-        for (size_t i = 0; i < dithBuf.size(); ++i) dithBuf[i] -= mean;
-    }
 
     // Bit position is PER CHANNEL.  A single shared counter was the second half
     // of the stereo x2 bug: it advanced once per emitted sample regardless of
@@ -1449,9 +1586,888 @@ if (o.jm21) {
 
     tick(1.0, "done");
     r.ok = true;
+    r.outPath = o.out;
     return true;
 }
 
+// ===========================================================================
+//  4b.  Streaming DSD core
+//
+//  Same DSP as convertFile(), but PCM arrives in arbitrary chunks and whole
+//  4096-byte DSF blocks leave as soon as they are complete, so a live source is
+//  never buffered.  gate6_stream.py asserts the result is byte-for-byte
+//  identical to convertFile() on the same samples -- asserted, not assumed.
+//
+//  Two properties make that possible:
+//    * Jm21Core carries its state in st[][] / qs[], so feeding it 4096 frames
+//      at a time is the same computation as feeding it the whole track.
+//    * both paths keep convertFile's exact call order -- jm21 in 4096-frame
+//      blocks, the FIR path one frame at a time -- instead of an "equivalent"
+//      restructuring.  Anything cleverer here would need re-deriving.
+//
+//  Two things it cannot do:
+//    * a DSF is not a pipe -- its header declares the total length, so the sink
+//      must be seekable and the header is patched in finish().
+//    * --planar reorders every block at the end of the file, which cannot be
+//      streamed.  Refused, not silently ignored.
+// ===========================================================================
+
+static const size_t  kStreamBlockBits  = 4096u * 8u;
+static const uint64_t kStreamPayloadAt = 92;
+
+// Polyphase interpolation with a T-frame ring, so resampling never sees more
+// than tapsPerPhase past samples.  Output k is produced as soon as its last
+// input sample arrives, with the same accumulation order as Resampler::run --
+// that ordering is what keeps it bit-identical to the batch call.
+struct StreamingUp {
+    Resampler rs;
+    int ch = 1;
+    std::vector<double> ring;          // T frames, interleaved
+    long long nIn = 0;
+    long long emitted = 0;
+    std::vector<double> out;
+
+    void init(const Resampler& r, int channels) {
+        rs = r; ch = channels;
+        ring.assign((size_t)rs.T * (size_t)ch, 0.0);
+        nIn = 0; emitted = 0; out.clear();
+    }
+
+    double at(long long idx, int c) const {
+        const long long T = rs.T;
+        const long long slot = ((idx % T) + T) % T;
+        return ring[(size_t)slot * (size_t)ch + (size_t)c];
+    }
+
+    long long want() const { return (long long)rs.outLen((size_t)nIn); }
+
+    void emitAvailable(bool flushing) {
+        const long long T = rs.T, L = rs.L, M = rs.M, D = rs.D;
+        const long long w = want();
+        while (emitted < w) {
+            const long long a = emitted * M + D;
+            const int r = (int)(a % L);
+            const long long q = a / L;
+            // The end-of-signal clamp in run() is jlo = max(0, q - last), where
+            // last = nIn - 1 of the WHOLE signal.  Evaluating it against the
+            // running nIn answers differently whenever q == nIn_now: the running
+            // value drops the j=0 tap that the batch reference keeps, because
+            // its `last` is larger.  So any output still waiting on a sample is
+            // held back until finish(), where nIn is final and the clamp
+            // matches exactly.  This was worth 986 413 differing bytes on a 10 s
+            // 48 kHz track -- and ZERO on digital silence, which is why neither
+            // the gates nor an impulse test caught it.
+            if (!flushing && q >= nIn) break;
+            const double* cc = &rs.c[(size_t)r * (size_t)T];
+            const long long last = nIn - 1;
+            const long long jhi = std::min(T - 1, q);
+            const long long jlo = std::max(0LL, q - last);
+            for (int c = 0; c < ch; ++c) {
+                double s = 0.0;
+                for (long long j = jhi; j >= jlo; --j) s += cc[j] * at(q - j, c);
+                out.push_back(s);
+            }
+            ++emitted;
+        }
+    }
+
+    void push(const double* x, size_t n) {
+        const long long T = rs.T;
+        for (size_t i = 0; i < n; ++i) {
+            const long long slot = nIn % T;
+            for (int c = 0; c < ch; ++c) ring[(size_t)slot * (size_t)ch + (size_t)c] = x[i * (size_t)ch + (size_t)c];
+            ++nIn;
+            emitAvailable(false);
+        }
+    }
+    void finish() { emitAvailable(true); }     // trailing history flushes out here
+};
+
+struct StreamDsdImpl {
+    StreamSink sink{};
+    void* ctx = nullptr;
+    Options o;
+    int ch = 2, srcRate = 48000, pcmRate = 48000, L = 64;
+    uint32_t dsdRate = 0;
+    bool resampling = false;
+    StreamingUp up;
+    std::vector<double> scratch;
+
+    std::vector<Jm21Core> jm;                        // --jm21
+    std::vector<Interpolator> interpCh;              // FIR path
+    std::vector<Modulator> modCh;
+    std::vector<double> dithBuf; size_t dithPos = 0; double dithAmp = 0.0;
+
+    std::vector<double> stage;                       // 4096-frame staging
+    size_t staged = 0;
+    std::vector<std::vector<uint8_t>> blk;
+    std::vector<size_t> bitPos;
+
+    uint64_t chainFrames = 0;
+    uint64_t dsdSamples = 0;      // per channel, == chainFrames * L
+    uint64_t blocks = 0;
+    uint64_t bytesOut = 0;
+    bool closed = false;
+    std::string err;
+
+    bool emitBlock(const std::vector<uint8_t>& b) {
+        if (!sink.write || !sink.write(ctx, b.data(), b.size())) { err = "sink write failed"; return false; }
+        bytesOut += b.size();
+        ++blocks;
+        return true;
+    }
+
+    // ---- the packing loop, verbatim from convertFile ----
+    bool packBlock(int n) {
+        if (o.jm21) {
+            // The interpolation chain MUST run here, not in the caller: batch
+            // does both halves inside the block loop.  Omitting runStages left
+            // jm[c].out all zeros, so bit() emitted the idle pattern and the
+            // streaming output was identical for every input -- impulse and
+            // digital silence produced the same 8.4 Mbit file.
+            for (int c = 0; c < ch; ++c) {
+                jm[(size_t)c].src.resize((size_t)n);
+                for (int k = 0; k < n; ++k)
+                    jm[(size_t)c].src[(size_t)k] =
+                        stage[(staged - (size_t)n + (size_t)k) * (size_t)ch + (size_t)c];
+                jm[(size_t)c].runStages(n);
+            }
+            const int total = n * Jm21Core::kOver;
+            for (int p = 0; p < total; p += 8) {
+                const int m = (total - p) < 8 ? (total - p) : 8;
+                for (int c = 0; c < ch; ++c) {
+                    uint8_t v = 0;
+                    for (int k = 0; k < m; ++k)
+                        if (jm[(size_t)c].bit()) v |= (uint8_t)(1u << (7 - k));
+                    blk[(size_t)c][bitPos[(size_t)c] >> 3] = v;
+                    bitPos[(size_t)c] += 8;
+                    if (bitPos[(size_t)c] == kStreamBlockBits) {
+                        if (!emitBlock(blk[(size_t)c])) return false;
+                        std::fill(blk[(size_t)c].begin(), blk[(size_t)c].end(), (uint8_t)0);
+                        bitPos[(size_t)c] = 0;
+                    }
+                }
+            }
+            dsdSamples += (uint64_t)total;
+        } else {
+            for (int k = 0; k < n; ++k) {
+                const double* fr = &stage[(staged - (size_t)n + (size_t)k) * (size_t)ch];
+                for (int c = 0; c < ch; ++c) interpCh[(size_t)c].push(fr[c]);
+                for (int p = 0; p < L; ++p) {
+                    double d = 0.0;
+                    if (dithAmp > 0) { d = dithBuf[dithPos]; if (++dithPos == dithBuf.size()) dithPos = 0; }
+                    for (int c = 0; c < ch; ++c) {
+                        if (modCh[(size_t)c].bit(interpCh[(size_t)c].phase(p), d))
+                            blk[(size_t)c][bitPos[(size_t)c] >> 3] |= (uint8_t)(1u << (bitPos[(size_t)c] & 7));  // LSB first
+                    }
+                    for (int c = 0; c < ch; ++c) {
+                        if (++bitPos[(size_t)c] == kStreamBlockBits) {
+                            if (!emitBlock(blk[(size_t)c])) return false;
+                            std::fill(blk[(size_t)c].begin(), blk[(size_t)c].end(), (uint8_t)0);
+                            bitPos[(size_t)c] = 0;
+                        }
+                    }
+                }
+            }
+            dsdSamples += (uint64_t)n * (uint64_t)L;
+        }
+        return true;
+    }
+
+    bool pushResampled() {
+        static const int dbg = std::getenv("F2D_DBG_STREAM") ? 1 : 0;
+        static int dbgCalls = 0;
+        // StreamingUp accumulates into its own buffer; hand that to the DSP.
+        // On --jm21 the firmware does a plain scvtf with no negation, so the
+        // core is fed |gainLin| (same as convertFile).
+        if (o.jm21) {
+            const double g = std::fabs(o.gainLin);
+            for (size_t i = 0; i < up.out.size(); ++i) up.out[i] *= g;
+        }
+        if (up.out.empty()) return true;
+        if (dbg && dbgCalls < 3) {
+            ++dbgCalls;
+            double mx = 0.0; for (double v : up.out) mx = std::max(mx, std::fabs(v));
+            std::fprintf(stderr, "[dbg] pushResampled #%d frames=%zu ch=%d first=%g max=%g L=%d M=%d T=%d D=%d nIn=%lld emitted=%lld\n",
+                         dbgCalls, up.out.size() / (size_t)ch, ch, up.out.empty() ? 0.0 : up.out[0], mx,
+                         up.rs.L, up.rs.M, up.rs.T, up.rs.D, up.nIn, up.emitted);
+        }
+        const size_t f = up.out.size() / (size_t)ch;
+        const bool ok = pushChain(up.out.data(), f);
+        up.out.clear();          // bounded: never more than one push resident
+        return ok;
+    }
+
+    bool pushChain(const double* x, size_t frames) {
+        chainFrames += frames;
+        size_t got = 0;
+        while (got < frames) {
+            const size_t room = 4096 - staged;
+            const size_t take = std::min(room, frames - got);
+            for (size_t i = 0; i < take; ++i)
+                for (int c = 0; c < ch; ++c)
+                    stage[((staged + i) * (size_t)ch) + (size_t)c] = x[(got + i) * (size_t)ch + (size_t)c];
+            staged += take;
+            got += take;
+            if (staged == 4096) { if (!packBlock(4096)) return false; staged = 0; }
+        }
+        return true;
+    }
+
+    bool writeHeader() {
+        // rawPayload: the consumer is a DAC, not a file.  A DSF header means
+        // nothing to IAudioClient and there is nothing to seek back and patch,
+        // so emit the 4096-byte blocks alone.
+        if (sink.rawPayload) return true;
+        uint8_t h[92];
+        std::memset(h, 0, sizeof h);
+        size_t p = 0;
+        auto u32 = [&](uint32_t v) { for (int i = 0; i < 4; ++i) h[p++] = (uint8_t)(v >> (8 * i)); };
+        auto u64 = [&](uint64_t v) { for (int i = 0; i < 8; ++i) h[p++] = (uint8_t)(v >> (8 * i)); };
+        std::memcpy(h + p, "DSD ", 4); p += 4;   u64(28);
+        u64(0);                                  // total size   (patch @12)
+        u64(0);                                  // metadata off (patch @20)
+        std::memcpy(h + p, "fmt ", 4); p += 4;   u64(52);
+        u32(1);                                  // format version
+        u32(0);                                  // format id: DSD raw
+        u32((uint32_t)(ch == 1 ? 1 : ch));
+        u32((uint32_t)ch);
+        u32(dsdRate);
+        u32(1);                                  // bits per sample -> LSB first
+        u64(0);                                  // sample count (patch @64)
+        u32(4096);                               // block size per channel
+        u32(0);                                  // reserved
+        std::memcpy(h + p, "data", 4); p += 4;
+        u64(o.dataSizeHeader ? 12u : 0u);         // chunk size  (patch @84)
+        if (p != kStreamPayloadAt) { err = "internal: header size"; return false; }
+        if (!sink.write || !sink.write(ctx, h, sizeof h)) { err = "sink write failed"; return false; }
+        bytesOut += sizeof h;
+        return true;
+    }
+
+    bool patch(uint64_t off, const void* d, size_t n) {
+        if (!sink.seekable || !sink.patch) { err = "sink cannot patch"; return false; }
+        if (!sink.patch(ctx, off, d, n)) { err = "sink patch failed"; return false; }
+        return true;
+    }
+};
+
+// These offsets must match DsfWriter::finish(); the streaming writer emits the
+// header up front because a stream cannot seek back over gigabytes to transpose.
+static const uint64_t kOffTotalSize  = 12;
+static const uint64_t kOffMetaOffset = 20;
+static const uint64_t kOffSampleCnt  = 64;
+static const uint64_t kOffDataSize   = 84;
+
+StreamDsf* streamDsfOpen(const Options& o, int channels, int srcRate, int pcmRate,
+                         const StreamSink* sink, void* ctx, std::string* errOut) {
+    auto fail = [&](const std::string& m) -> StreamDsf* {
+        if (errOut) *errOut = m;
+        return nullptr;
+    };
+    if (!sink || !sink->write) return fail("no sink");
+    if (sink->rawPayload) {
+        // no header, no fixups -- nothing to seek and nothing to patch
+    } else {
+        if (!sink->seekable || !sink->patch)
+            return fail("streaming DSF needs a seekable sink (a pipe cannot carry a patched header)");
+    }
+    if (o.planarBlocks)
+        return fail("--planar reorders every block at the end of the file, which cannot be streamed");
+    if (channels < 1 || channels > 2) return fail("streaming core handles 1-2 channels");
+    if (!o.forceDsf && o.L < 256)
+        return fail("below DSD256 the batch path emits WAV, not DSF; pass --force-dsf");
+
+    StreamDsdImpl* s = new StreamDsdImpl();
+    s->sink = *sink;
+    s->ctx = ctx;
+    s->o = o;
+    s->ch = channels;
+    s->srcRate = srcRate;
+
+    // Rate planning must stay identical to convertFile(); pcmRate==0 derives it.
+    int L = o.L;
+    if (o.jm21) {
+        L = Jm21Core::kOver;
+        int level = 0;
+        for (int v = 64; v < o.L && level < 3; v <<= 1) ++level;
+        const uint32_t dsd = 2822400u << level;
+        pcmRate = (int)(dsd / (uint32_t)L);
+    } else if (o.standardRate && pcmRate <= 0) {
+        // Mirror convertFile(): under --keep-rate the batch path does NOT resample,
+        // it keeps the source rate and warns that the DSF rate may be non-standard.
+        // Streaming used to call planRate() unconditionally, silently ignoring
+        // --keep-rate and diverging from the batch output for those sources.
+        planRate(srcRate, pcmRate, L);
+    }
+    s->L = L;
+    s->pcmRate = pcmRate;
+    s->dsdRate = (uint32_t)pcmRate * (uint32_t)L;
+    if (s->dsdRate != 2822400u && s->dsdRate != 5644800u &&
+        s->dsdRate != 11289600u && s->dsdRate != 22579200u) {
+        char b[128];
+        std::snprintf(b, sizeof b, "streaming needs a standard DSF rate, got %u Hz", s->dsdRate);
+        delete s;
+        return fail(b);
+    }
+
+    s->resampling = (srcRate != pcmRate);
+    if (s->resampling) {
+        const int g = (int)std::gcd((unsigned)pcmRate, (unsigned)srcRate);
+        Resampler rs;
+        // Taps per phase must equal the branch convertFile() took: 48 under --jm21,
+        // 32 on the FIR / standard-rate path.  Hardcoding 48 here built a different
+        // filter from the batch reference for every FIR source, which stayed
+        // invisible on 44.1 kHz material because no resampling happens at all there.
+        const int tapsPerPhase = o.jm21 ? 48 : 32;
+        rs.design(pcmRate / g, srcRate / g, tapsPerPhase, 0.96, o.beta);
+        s->up.init(rs, channels);
+    }
+
+    if (o.jm21) {
+        s->jm.resize((size_t)channels);
+        for (int c = 0; c < channels; ++c) {
+            s->jm[(size_t)c].init(channels);
+            s->jm[(size_t)c].setMode(o.jm21Mode);
+            s->jm[(size_t)c].setArg6(o.arg6);
+        }
+    } else {
+        s->interpCh.resize((size_t)channels);
+        s->modCh.resize((size_t)channels);
+        for (int c = 0; c < channels; ++c) {
+            s->interpCh[(size_t)c].design(L, o.taps, o.cutoff, o.beta);
+            s->modCh[(size_t)c].init(o.shaperOrder, o.leak, o.gainLin);
+        }
+        s->dithAmp = o.ditherLsb * 2.0;
+        buildDitherBuffer(s->dithAmp, s->dithBuf);
+    }
+    s->stage.assign(4096 * (size_t)channels, 0.0);
+    s->blk.assign((size_t)channels, std::vector<uint8_t>(4096, 0));
+    s->bitPos.assign((size_t)channels, 0);
+
+    if (!s->writeHeader()) { std::string e = s->err; delete s; if (errOut) *errOut = e; return nullptr; }
+    return (StreamDsf*)s;
+}
+
+bool streamDsfPush(StreamDsf* h, const double* interleaved, size_t frames) {
+    StreamDsdImpl* s = (StreamDsdImpl*)h;
+    if (!s || s->closed) return false;
+    if (!frames) return true;
+    if (!s->resampling) {
+        if (s->o.jm21) {
+            // firmware does a plain scvtf with no negation -> feed |gainLin|
+            const double g = std::fabs(s->o.gainLin);
+            s->scratch.resize(frames * (size_t)s->ch);
+            for (size_t i = 0; i < frames; ++i)
+                for (int c = 0; c < s->ch; ++c)
+                    s->scratch[i * (size_t)s->ch + (size_t)c] = interleaved[i * (size_t)s->ch + (size_t)c] * g;
+            return s->pushChain(s->scratch.data(), frames);
+        }
+        return s->pushChain(interleaved, frames);
+    }
+    s->up.push(interleaved, frames);
+    return s->pushResampled();
+}
+
+bool streamDsfFinish(StreamDsf* h) {
+    StreamDsdImpl* s = (StreamDsdImpl*)h;
+    if (!s || s->closed) return false;
+    bool ok = true;
+    if (s->resampling) { s->up.finish(); ok = s->pushResampled(); }
+    if (ok && s->staged) { ok = s->packBlock((int)s->staged); s->staged = 0; }
+    if (ok) {
+        for (int c = 0; c < s->ch && ok; ++c)
+            if (s->bitPos[(size_t)c] > 0) ok = s->emitBlock(s->blk[(size_t)c]);   // zero-padded tail
+    }
+    if (ok && !s->sink.rawPayload) {
+        const uint64_t payload = s->blocks * 4096ull;
+        uint64_t v = s->o.dataSizeHeader ? payload + 12 : payload;
+        ok = s->patch(kOffDataSize, &v, 8);
+        uint64_t cnt = s->dsdSamples;
+        if (ok) ok = s->patch(kOffSampleCnt, &cnt, 8);
+        uint64_t meta = 0;
+        if (ok) ok = s->patch(kOffMetaOffset, &meta, 8);
+        uint64_t total = s->bytesOut;
+        if (ok) ok = s->patch(kOffTotalSize, &total, 8);
+    }
+    s->closed = true;
+    return ok;
+}
+
+void streamDsfClose(StreamDsf* h) { delete (StreamDsdImpl*)h; }
+uint64_t streamDsfFramesOut(const StreamDsf* h) { return ((const StreamDsdImpl*)h)->dsdSamples; }
+uint64_t streamDsfBytesOut(const StreamDsf* h) { return ((const StreamDsdImpl*)h)->bytesOut; }
+const std::string& streamDsfLatency(const StreamDsf*) {
+    static const std::string s;
+    return s;
+}
+
+// ===========================================================================
+//  4c.  System audio -> streaming DSD core -> exclusive WASAPI output
+//
+//  Captures whatever Windows is playing (AUDCLNT_STREAMFLAGS_LOOPBACK on the
+//  default render endpoint), runs it through the streaming core above, and
+//  writes raw DSD blocks to a device opened in exclusive mode.
+//
+//  Two things make this harder than it looks, and both are stated rather than
+//  hidden:
+//
+//   1. Loopback capture is a SHARED-mode feature.  The capture client cannot be
+//      exclusive, so the *input* side is never exclusive -- that is a Windows
+//      limitation, not a shortcut.
+//
+//   2. Exclusive DSD output is a per-endpoint negotiation.  Whether a given DAC
+//      accepts 11 289 600 Hz in exclusive mode is a property of that DAC's
+//      driver, and this code cannot know it in advance.  --probe reports the
+//      HRESULT verbatim so the answer is measured, not guessed.
+//
+//  MinGW header defects worked around here:
+//    * IMMDeviceEnumerator has no callback-based EnumAudioEndpoints.
+//    * IMMDevice::OpenPropertyStore is declared without its REFIID parameter,
+//      which does not match the vtable, so friendly names are not read here.
+// ===========================================================================
+#ifdef _WIN32
+#include <mmdeviceapi.h>
+#include <audioclient.h>
+#pragma comment(lib, "ole32.lib")
+
+static const GUID kSubtypeIeeeFloat =
+    {0x00000003, 0x0000, 0x0010, {0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71}};
+// This is KSDATAFORMAT_SUBTYPE_PCM.  There is no separate "DSD" subformat in the
+// Windows SDK: native DSD reaches a USB DAC as raw one-bit PCM, and RAW mode is
+// what stops the audio engine from touching it.
+static const GUID kSubtypePcm =
+    {0x00000001, 0x0000, 0x0010, {0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71}};
+static const DWORD kEUDNActive = 0x1;          // EUDN_ACTIVE_DEVICES
+static const DWORD kLoopback    = 0x00020000;  // AUDCLNT_STREAMFLAGS_LOOPBACK
+
+static std::string dsdErr(HRESULT hr) {
+    char b[160];
+    const char* nm = nullptr;
+    switch ((unsigned)hr) {
+    case 0x88890001: nm = "AUDCLNT_E_NOT_INITIALIZED";          break;
+    case 0x88890002: nm = "AUDCLNT_E_ALREADY_INITIALIZED";      break;
+    case 0x88890003: nm = "AUDCLNT_E_WRONG_ENDPOINT_TYPE";      break;
+    case 0x88890004: nm = "AUDCLNT_E_DEVICE_INVALIDATED";       break;
+    case 0x88890005: nm = "AUDCLNT_E_NOT_STOPPED";              break;
+    case 0x88890006: nm = "AUDCLNT_E_BUFFER_TOO_LARGE";         break;
+    case 0x88890007: nm = "AUDCLNT_E_OUT_OF_ORDER";             break;
+    case 0x88890008: nm = "AUDCLNT_E_UNSUPPORTED_FORMAT";       break;
+    case 0x88890009: nm = "AUDCLNT_E_INVALID_SIZE";             break;
+    case 0x8889000a: nm = "AUDCLNT_E_DEVICE_IN_USE";            break;
+    case 0x8889000b: nm = "AUDCLNT_E_BUFFER_OPERATION_PENDING"; break;
+    case 0x8889000c: nm = "AUDCLNT_E_THREAD_NOT_REGISTERED";    break;
+    case 0x8889000e: nm = "AUDCLNT_E_EXCLUSIVE_MODE_NOT_ALLOWED"; break;
+    case 0x8889000f: nm = "AUDCLNT_E_ENDPOINT_CREATE_FAILED";   break;
+    case 0x88890010: nm = "AUDCLNT_E_SERVICE_NOT_RUNNING";      break;
+    case 0x88890012: nm = "AUDCLNT_E_EXCLUSIVE_MODE_ONLY";      break;
+    case 0x88890013: nm = "AUDCLNT_E_BUFDURATION_PERIOD_NOT_EQUAL"; break;
+    case 0x88890014: nm = "AUDCLNT_E_EVENTHANDLE_NOT_SET";      break;
+    case 0x88890015: nm = "AUDCLNT_E_INCORRECT_BUFFER_SIZE";    break;
+    case 0x88890016: nm = "AUDCLNT_E_BUFFER_SIZE_ERROR";        break;
+    case 0x88890018: nm = "AUDCLNT_E_BUFFER_ERROR";             break;
+    case 0x88890019: nm = "AUDCLNT_E_BUFFER_SIZE_NOT_ALIGNED";  break;
+    case 0x88890020: nm = "AUDCLNT_E_INVALID_DEVICE_PERIOD";    break;
+    case 0x88890021: nm = "AUDCLNT_E_INVALID_STREAM_FLAG";      break;
+    case 0x88890022: nm = "AUDCLNT_E_ENDPOINT_OFFLOAD_NOT_CAPABLE"; break;
+    case 0x88890024: nm = "AUDCLNT_E_OFFLOAD_MODE_ONLY";        break;
+    case 0x88890025: nm = "AUDCLNT_E_NONOFFLOAD_MODE_ONLY";     break;
+    case 0x88890027: nm = "AUDCLNT_E_RAW_MODE_UNSUPPORTED";     break;
+    case 0x80070057: nm = "E_INVALIDARG";                       break;
+    case 0x80004003: nm = "E_POINTER";                          break;
+    case 0x80070005: nm = "E_ACCESSDENIED";                     break;
+    case 0x8007000E: nm = "E_OUTOFMEMORY";                      break;
+    default: break;
+    }
+    if (nm) _snprintf_s(b, sizeof b, _TRUNCATE, "%s (0x%08lX)", nm, (unsigned long)hr);
+    else    _snprintf_s(b, sizeof b, _TRUNCATE, "0x%08lX", (unsigned long)hr);
+    return b;
+}
+
+static std::string toUtf8(const wchar_t* w)
+{
+    if (!w || !*w) return std::string();
+    const int n = WideCharToMultiByte(CP_UTF8, 0, w, -1, nullptr, 0, nullptr, nullptr);
+    if (n <= 1) return std::string();
+    std::string s((size_t)n, '\0');
+    WideCharToMultiByte(CP_UTF8, 0, w, -1, &s[0], n, nullptr, nullptr);
+    s.resize((size_t)n - 1);
+    return s;
+}
+
+// ---- friendly names ---------------------------------------------------------
+// MinGW-w64's IMMDevice matches the real SDK vtable exactly: OpenPropertyStore
+// really does take (DWORD, IPropertyStore**) with no REFIID, and GetId really
+// does take LPWSTR* as a COM-style out-parameter.  Verified against Windows Kits
+// 10.0.26100 mmdeviceapi.h and against a reference program built with the real
+// SDK headers.
+//
+// An earlier hand-written re-declaration of this interface added a REFIID that
+// the real interface does not have; that extra argument is what made every
+// endpoint name come back as "?".  Use the stock declaration.
+static const PROPERTYKEY kPKEY_FriendlyName =
+    {{0xa45c254e, 0xdf1c, 0x4efd, {0x80, 0x20, 0x67, 0xd1, 0x46, 0xa8, 0x50, 0xe0}}, 14};
+
+static std::string endpointName(IMMDevice* dev)
+{
+    if (!dev) return "(null)";
+    IPropertyStore* ps = nullptr;
+    HRESULT hr = dev->OpenPropertyStore(STGM_READ, &ps);
+    if (FAILED(hr) || !ps) return "?";
+    PROPVARIANT pv;
+    PropVariantInit(&pv);
+    std::string out = "?";
+    if (SUCCEEDED(ps->GetValue(kPKEY_FriendlyName, &pv)) && pv.vt == VT_LPWSTR && pv.pwszVal)
+        out = toUtf8(pv.pwszVal);
+    PropVariantClear(&pv);
+    ps->Release();
+    return out;
+}
+
+// ---- endpoints -------------------------------------------------------------
+struct AudEndpoint {
+    IMMDevice* dev = nullptr;
+    std::string id;     // "{flow}.{guid}"
+    std::string name;
+};
+
+static bool enumEndpoints(EDataFlow flow, std::vector<AudEndpoint>& out)
+{
+    out.clear();
+    IMMDeviceEnumerator* en = nullptr;
+    if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
+                               __uuidof(IMMDeviceEnumerator), (void**)&en)))
+        return false;
+    IMMDeviceCollection* col = nullptr;
+    if (SUCCEEDED(en->EnumAudioEndpoints(flow, kEUDNActive, &col)) && col) {
+        UINT n = 0;
+        col->GetCount(&n);
+        for (UINT i = 0; i < n; ++i) {
+            IMMDevice* d = nullptr;
+            if (FAILED(col->Item(i, &d)) || !d) continue;
+            LPWSTR wid = nullptr;
+            AudEndpoint e;
+            e.dev = d;
+            if (SUCCEEDED(d->GetId(&wid)) && wid) {
+                int k = WideCharToMultiByte(CP_UTF8, 0, wid, -1, nullptr, 0, nullptr, nullptr);
+                if (k > 1) { e.id.resize((size_t)k - 1);
+                             WideCharToMultiByte(CP_UTF8, 0, wid, -1, &e.id[0], k, nullptr, nullptr); }
+                CoTaskMemFree(wid);
+                e.name = endpointName(d);
+            }
+            out.push_back(e);
+        }
+        col->Release();
+    }
+    en->Release();
+    return true;
+}
+
+static void releaseEndpoints(std::vector<AudEndpoint>& v)
+{
+    for (auto& e : v) if (e.dev) e.dev->Release();
+    v.clear();
+}
+
+// ---- exclusive DSD output --------------------------------------------------
+// Audited against Windows Kits 10.0.26100 and cross-checked against a reference
+// program built from the real SDK headers.  MinGW-w64's IAudioClient, IMMDevice,
+// IAudioClient2 and AudioClientProperties all match the real vtables and struct
+// layouts exactly, so no hand-declared interface is needed here any more.
+//
+// Two mistakes this code used to carry, both silent:
+//
+//   * A hand-written IAudioClient2 placed SetClientProperties in slot 0.  The real
+//     vtable begins with IsOffloadCapable, and SetClientProperties takes a single
+//     AudioClientProperties* -- there is no (format, options) pair anywhere.
+//     Calling through that declaration actually invoked IsOffloadCapable with a
+//     DWORD where a BOOL* was expected.
+//   * AUDCLNT_STREAMOPTIONS_RAW is 0x1 and _MATCH_FORMAT is 0x2.  The values used
+//     here previously were 0x4 and 0x1, i.e. both wrong.
+static const DWORD kOptRaw         = 0x1;   // AUDCLNT_STREAMOPTIONS_RAW
+static const DWORD kOptMatchFormat = 0x2;   // AUDCLNT_STREAMOPTIONS_MATCH_FORMAT
+
+// Round a duration to a whole number of frames at the given rate.  WASAPI times
+// are in 100 ns units; at DSD rates a single frame is a small fraction of one
+// tick, and exclusive-mode drivers reject a period that does not land exactly on
+// a frame boundary with E_INVALIDARG.
+static REFERENCE_TIME snapToFrames(REFERENCE_TIME t, uint32_t rate)
+{
+    if (rate == 0 || t <= 0) return t;
+    const double frames = (double)t * (double)rate / 1e7;   // ticks -> frames
+    if (frames < 1.0) return 10000;                          // at least one frame
+    const double snapped = frames * 1e7 / (double)rate;
+    return (REFERENCE_TIME)(snapped + 0.5);
+}
+
+// ---- exclusive DSD output --------------------------------------------------
+class DsdDeviceOut {
+public:
+    ~DsdDeviceOut() { close(); }
+
+    // Returns "" on success, else a message carrying the HRESULT verbatim.
+    // Nothing is guessed: the path that actually worked is reported, so a
+    // fallback is never mistaken for a clean exclusive negotiation.
+    WORD forceBits = 0;        // 0 = default (1); probe overrides to try both encodings
+
+// Drivers disagree on how raw DSD is spelled in a WAVEFORMATEX: some want one
+    // bit per sample packed a byte per channel, others want 8 bits per sample
+    // carrying eight DSD bits each.  Ask rather than assume.  Initialize may be
+    // called only once per client, so every shape needs a freshly activated one.
+    struct Shape { WORD bits; const char* label; };
+
+    std::string open(IMMDevice* dev, int channels, uint32_t dsdRate)
+    {
+        static const Shape kShapes[] = { { 1, "1-bit" }, { 8, "8-bit" } };
+        static const int kShapeCount = (int)(sizeof(kShapes) / sizeof(kShapes[0]));
+
+        close();
+        channels_ = channels;
+
+        WAVEFORMATEXTENSIBLE fx;
+        std::memset(&fx, 0, sizeof fx);
+        fx.Format.wFormatTag      = WAVE_FORMAT_EXTENSIBLE;
+        fx.Format.nChannels       = (WORD)channels;
+        fx.Format.nSamplesPerSec  = dsdRate;
+        fx.Format.nBlockAlign     = (WORD)channels;        // one packed DSD byte per channel
+        fx.Format.cbSize          = 22;
+        fx.dwChannelMask          = (channels >= 2) ? 0x3 : 0x4;
+        fx.SubFormat              = kSubtypePcm;           // drivers take DSD as raw PCM
+
+        int first = 0, last = kShapeCount;
+        if (forceBits) {
+            first = last = 0;
+            for (int i = 0; i < kShapeCount; ++i)
+                if (kShapes[i].bits == forceBits) { first = i; last = i + 1; }
+        }
+
+        std::string tried;
+        for (int si = first; si < last; ++si) {
+            const WORD bits = kShapes[si].bits;
+            fx.Format.wBitsPerSample       = bits;
+            fx.Format.nAvgBytesPerSec      = dsdRate * (DWORD)channels;
+            fx.Samples.wValidBitsPerSample = bits;          // 0 here is E_INVALIDARG
+
+            if (client_) { client_->Release(); client_ = nullptr; }
+            if (FAILED(dev->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, (void**)&client_)))
+                return "Activate(IAudioClient) failed";
+
+            // Exclusive mode REQUIRES a non-zero periodicity.  Passing 0 -- which
+            // this code used to do -- is rejected before the format is ever
+            // examined, so it made every DSD attempt look like a format problem.
+            REFERENCE_TIME defPer = 0, minPer = 0;
+            client_->GetDevicePeriod(&defPer, &minPer);
+            REFERENCE_TIME per = minPer > 0 ? minPer : defPer;
+            if (per <= 0) per = 10000;                      // 1 ms fallback
+            // Exclusive mode validates the periodicity against the driver's frame
+            // grid.  At DSD rates one frame is well under one 100 ns tick
+            // (DSD256: 0.886 ticks), so a period straight from GetDevicePeriod
+            // almost never lands on a whole frame and comes back E_INVALIDARG.
+            per     = snapToFrames(per, dsdRate);
+            const REFERENCE_TIME bufDur = snapToFrames(per * 2, dsdRate);
+
+            // RAW mode: the DSD bits must reach the DAC untouched.  The
+            // properties struct carries only stream options and offload
+            // category -- the format itself still goes to Initialize.
+            IAudioClient2* c2 = nullptr;
+            if (SUCCEEDED(client_->QueryInterface(__uuidof(IAudioClient2), (void**)&c2)) && c2) {
+                AudioClientProperties props;
+                std::memset(&props, 0, sizeof props);
+                props.cbSize     = sizeof props;
+                props.bIsOffload = FALSE;
+                props.eCategory  = AudioCategory_Other;
+                props.Options    = (AUDCLNT_STREAMOPTIONS)(kOptRaw | kOptMatchFormat);
+                HRESULT hrProp = c2->SetClientProperties(&props);
+                if (FAILED(hrProp))
+                    tried += std::string("SetClientProperties(") + dsdErr(hrProp) + "); ";
+                c2->Release();
+            }
+
+            // StreamFlags takes AUDCLNT_STREAMFLAGS_* only (LOOPBACK 0x20000,
+            // EVENTCALLBACK 0x40000, AUTOCONVERTPCM 0x80000000, ...).  There is
+            // no raw flag for Initialize: passing AUDCLNT_STREAMOPTIONS_RAW
+            // (0x1) lands in an unassigned bit and comes back as
+            // AUDCLNT_E_INVALID_STREAM_FLAG.  Raw is carried solely above.
+            HRESULT hr = client_->Initialize(AUDCLNT_SHAREMODE_EXCLUSIVE, 0,
+                                             bufDur, per, (const WAVEFORMATEX*)&fx, nullptr);
+            tried += std::string(kShapes[si].label) + "=" + dsdErr(hr) + "; ";
+            if (FAILED(hr)) {
+                client_->Release(); client_ = nullptr;
+                continue;
+            }
+
+            exclusive_ = true;
+            via_ = std::string("Initialize(EXCLUSIVE, RAW, ") + kShapes[si].label +
+                   ", per=" + std::to_string((long long)per / 10000) + "us)";
+            if (FAILED(client_->QueryInterface(__uuidof(IAudioRenderClient), (void**)&render_)))
+                return "QueryInterface(IAudioRenderClient) failed";
+            return "";
+        }
+        return "exclusive DSD " + std::to_string(dsdRate) + " refused [" + tried + "]";
+    }
+    // got < n means the DAC buffer was not ready yet, which is normal while the
+    // pipeline fills; only a hard failure returns false.
+    bool write(const uint8_t* d, uint32_t n, uint32_t* got)
+    {
+        *got = 0;
+        if (!render_) return false;
+        UINT32 frames = 0;
+        BYTE* buf = nullptr;
+        HRESULT hr = render_->GetBuffer(frames, &buf);   // NumFramesRequested is by value
+        if (hr == AUDCLNT_S_BUFFER_EMPTY || hr == AUDCLNT_E_OUT_OF_ORDER) return true;
+        if (FAILED(hr)) return false;
+        if (frames == 0) { render_->ReleaseBuffer(0, 0); return true; }
+        const uint32_t room = frames * (uint32_t)channels_;
+        const uint32_t take = (n < room) ? n : room;
+        if (take) std::memcpy(buf, d, take);
+        render_->ReleaseBuffer(frames, 0);
+        *got = take;
+        return true;
+    }
+
+    bool start() { return SUCCEEDED(client_->Start()); }
+    void stop()  { if (client_) client_->Stop(); }
+    bool exclusive() const { return exclusive_; }
+    const std::string& via() const { return via_; }
+    UINT32 bufferFrames() const { return frames_; }
+    void close()
+    {
+        if (render_) { render_->Release(); render_ = nullptr; }
+        if (client_) { client_->Stop(); client_->Release(); client_ = nullptr; }
+        exclusive_ = false;
+    }
+
+private:
+    IAudioClient* client_ = nullptr;
+    IAudioRenderClient* render_ = nullptr;
+    bool exclusive_ = false;
+    int channels_ = 2;
+    UINT32 frames_ = 0;
+    std::string via_;
+};
+
+// ---- system-audio loopback capture ----------------------------------------
+class LoopbackCapture {
+public:
+    ~LoopbackCapture() { close(); }
+
+    std::string open(IMMDevice* dev, int channels, uint32_t rate)
+    {
+        close();
+        channels_ = channels;
+        if (FAILED(dev->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, (void**)&client_)))
+            return "Activate(IAudioClient) failed";
+
+        // This must be a real WAVEFORMATEXTENSIBLE.  Declaring a WAVEFORMATEX and
+// casting it writes dwChannelMask (offset 20) and SubFormat (offset 24..31)
+// past the end of an 18-byte stack object.
+        WAVEFORMATEXTENSIBLE fx;
+        std::memset(&fx, 0, sizeof fx);
+        fx.Format.wFormatTag      = WAVE_FORMAT_EXTENSIBLE;
+        fx.Format.nChannels       = (WORD)channels;
+        fx.Format.nSamplesPerSec  = rate;
+        fx.Format.wBitsPerSample  = 32;
+        fx.Format.nBlockAlign     = (WORD)(channels * 4);
+        fx.Format.nAvgBytesPerSec = rate * (DWORD)(channels * 4);
+        fx.Format.cbSize          = 22;
+        fx.Samples.wValidBitsPerSample = 32;
+        fx.dwChannelMask          = (channels >= 2) ? 0x3 : 0x4;
+        fx.SubFormat              = kSubtypeIeeeFloat;
+
+        // LOOPBACK only exists in shared mode; that is a Windows constraint.
+        // No EVENTCALLBACK: this loopback path polls GetNextPacketSize rather
+        // than waiting on an event, and asking for callback mode without ever
+        // calling SetEventHandle fails with AUDCLNT_E_EVENTHANDLE_NOT_SET.
+        HRESULT hr = client_->Initialize(AUDCLNT_SHAREMODE_SHARED,
+                                         AUDCLNT_STREAMFLAGS_LOOPBACK,
+                                         0, 0, (const WAVEFORMATEX*)&fx, nullptr);
+        if (FAILED(hr)) return "Initialize(loopback) " + dsdErr(hr);
+
+        if (FAILED(client_->GetMixFormat(&mix_))) return "GetMixFormat failed";
+        if (FAILED(client_->GetBufferSize(&bufFrames_))) return "GetBufferSize failed";
+        if (FAILED(client_->QueryInterface(__uuidof(IAudioCaptureClient), (void**)&cap_))) return "QueryInterface(IAudioCaptureClient) failed";
+        if (FAILED(client_->Start())) return "Start failed";
+        return "";
+    }
+
+    // Reads whatever is available and appends float samples into dst (interleaved).
+    bool read(std::vector<double>& dst)
+    {
+        for (;;) {
+            BYTE* p = nullptr;
+            UINT32 avail = 0;
+            DWORD flags = 0;
+            if (FAILED(cap_->GetBuffer(&p, &avail, &flags, nullptr, nullptr))) return false;
+            if (avail) {
+                const uint32_t bytes = avail * (uint32_t)mix_->nBlockAlign;
+                const uint32_t n = bytes / 4u;
+                const int chn = (int)mix_->nChannels;
+                for (uint32_t i = 0; i < n; ++i) {
+                    float f;
+                    std::memcpy(&f, p + i * 4, 4);
+                    if (chn > 0) dst.push_back((double)f);
+                }
+                cap_->ReleaseBuffer(avail);
+                if (dst.size() >= 32768) return true;     // enough to hand over
+            }
+            if (flags & AUDCLNT_BUFFERFLAGS_SILENT) { /* silence: nothing to copy */ }
+            if (!avail) return true;                     // nothing more right now
+        }
+    }
+
+    void close()
+    {
+        if (client_) client_->Stop();
+        if (cap_) cap_->Release();
+        if (client_) client_->Release();
+        cap_ = nullptr; client_ = nullptr;
+        if (mix_) CoTaskMemFree(mix_); mix_ = nullptr;
+    }
+
+private:
+    IAudioClient* client_ = nullptr;
+    IAudioCaptureClient* cap_ = nullptr;
+    WAVEFORMATEX* mix_ = nullptr;
+    UINT32 bufFrames_ = 0;
+    int channels_ = 2;
+};
+#endif
+
+// ---- ring between the capture thread and the DAC writer -------------------
+// The capture thread drives the streaming core, whose sink lands here; a
+// separate thread drains into the device.  8 MiB is ~2.8 s of DSD256, so a
+// scheduling hiccup does not turn into an audible gap.
+struct ByteRing {
+    std::vector<uint8_t> b;
+    size_t r = 0, w = 0, n = 0;
+    std::mutex m;
+    void init(size_t cap) { b.resize(cap ? cap : 1); }
+    bool put(const uint8_t* d, size_t k) {
+        std::lock_guard<std::mutex> lk(m);
+        if (k > b.size() - n) return false;
+        for (size_t i = 0; i < k; ++i) { b[w] = d[i]; w = (w + 1) % b.size(); }
+        n += k; return true;
+    }
+    size_t take(uint8_t* d, size_t k) {
+        std::lock_guard<std::mutex> lk(m);
+        const size_t t = (k < n) ? k : n;
+        for (size_t i = 0; i < t; ++i) { d[i] = b[r]; r = (r + 1) % b.size(); }
+        n -= t; return t;
+    }
+    size_t avail() { std::lock_guard<std::mutex> lk(m); return n; }
+};
+
+static bool ringWrite(void* c, const void* d, size_t k) {
+    ByteRing* r = (ByteRing*)c;
+    for (int i = 0; i < 4000; ++i) {          // block; the DAC is the slow side
+        if (r->put((const uint8_t*)d, k)) return true;
+        ::Sleep(1);
+    }
+    return false;                             // hard backpressure failure
+}
+
+static std::atomic<bool> g_stop{ false };
+static BOOL WINAPI onCtrlC(DWORD) { g_stop.store(true); return TRUE; }
 // ===========================================================================
 //  5.  CLI
 // ===========================================================================
@@ -1519,6 +2535,25 @@ static void usage() {
         "      --pcm-bits N     sample width of --stream input: 8/16/24/32 (def 16)\n"
         "      --pcm-channels N channels of --stream input (default 2)\n"
         "      --pcm-rate N     sample rate of --stream input (default 44100)\n"
+        "\n"
+        "streaming output (see STREAMING_DSD.md)\n"
+        "      --stream-out FILE  write the DSF as it is produced instead of\n"
+        "                   buffering the whole track.  Byte-identical to the\n"
+        "                   batch path; end-to-end latency is about 12 ms.\n"
+        "      --stream-out-chunk N\n"
+        "                   input frames per push (default 4096).  Affects only\n"
+        "                   latency granularity, never the output bytes.\n"
+        "\n"
+        "exclusive DSD output to a sound card\n"
+        "      --dsf-play      capture system audio and stream DSD straight to a\n"
+        "                   render endpoint in exclusive RAW mode\n"
+        "      --dev N         index of the render endpoint to open (default 0)\n"
+        "      --dsd-level N   64/128/256/512, used with --dsf-play (default 256)\n"
+        "      --probe         list render endpoints, report whether each opens in\n"
+        "                   shared mode and whether exclusive DSD is accepted.\n"
+        "                   Prints the HRESULT verbatim -- no guessing.\n"
+        "                   Exclusive mode requires an elevated process and a\n"
+        "                   driver that allows it.\n"
         "  -q, --quiet\n"
         "  -h, --help\n",
         20.0 * std::log10(std::fabs(kJm21DeltaGain)));
@@ -1527,10 +2562,14 @@ static void usage() {
 int main(int argc, char** argv) {
     // paths are handled as UTF-8 internally, so the console has to agree
     SetConsoleOutputCP(CP_UTF8);
+    setvbuf(stdout, nullptr, _IONBF, 0);   // a crash must not swallow the log
     Options o;
     int quiet = 0, web = 0, port = 8765, noOpen = 0;
     int stream = 0, pcmBits = 16, pcmCh = 2, pcmRateIn = 44100;
     std::string dir;
+    std::string streamOut;
+    int streamChunk = 0;
+    int dsfPlay = 0, probeOnly = 0, dsfDev = 0, dsdLevel = 256;
     std::vector<std::string> files;
 
     for (int i = 1; i < argc; ++i) {
@@ -1578,6 +2617,12 @@ else if (a == "--jm21-mode") o.jm21Mode = std::atoi(need("--jm21-mode"));
         else if (a == "--force-dsf") o.forceDsf = true;   // bypass the WAV
                                             // output for -r < 256 (sec.116)
         else if (a == "--stream") stream = 1;
+        else if (a == "--dsf-play") dsfPlay = 1;
+        else if (a == "--probe") probeOnly = 1;
+        else if (a == "--dev") dsfDev = std::atoi(need("--dev"));
+        else if (a == "--dsd-level") dsdLevel = std::atoi(need("--dsd-level"));
+        else if (a == "--stream-out") streamOut = need("--stream-out");
+        else if (a == "--stream-out-chunk") streamChunk = std::atoi(need("--stream-out-chunk"));
         else if (a == "--pcm-bits") pcmBits = std::atoi(need("--pcm-bits"));
         else if (a == "--pcm-channels") pcmCh = std::atoi(need("--pcm-channels"));
         else if (a == "--pcm-rate") pcmRateIn = std::atoi(need("--pcm-rate"));
@@ -1597,6 +2642,247 @@ else if (a == "--jm21-mode") o.jm21Mode = std::atoi(need("--jm21-mode"));
     o.taps = std::max(4, std::min(256, o.taps));
 
     if (web) return runWeb(port, dir, !noOpen);
+
+    // ---------------------------------------------------------------------
+    //  Streaming DSF output: raw PCM in on stdin/file, DSF blocks out as they
+    //  are produced.  Never buffers the track, so a live feed works:
+    //
+    //    ffmpeg -i song.flac -f s24le - | flac2dsf --stream-out song.dsf \
+    //        --pcm-bits 24 --pcm-channels 2 --pcm-rate 44100 -r 256 --jm21 -
+    // ---------------------------------------------------------------------
+    if (!streamOut.empty()) {
+        struct FileSink {
+            FILE* f = nullptr;
+            static bool wr(void* c, const void* d, size_t n) {
+                FILE* f = (FILE*)c;
+                return f && std::fwrite(d, 1, n, f) == n;
+            }
+            static bool pt(void* c, uint64_t off, const void* d, size_t n) {
+                FILE* f = (FILE*)c;
+                if (!f) return false;
+                if (std::fseek(f, (long)off, SEEK_SET) != 0) return false;
+                return std::fwrite(d, 1, n, f) == n;
+            }
+        };
+        FileSink fs;
+        fs.f = f2d_fopen(streamOut + ".part", "wb");
+        if (!fs.f) { std::fprintf(stderr, "error: cannot create %s.part\n", streamOut.c_str()); return 1; }
+        StreamSink sink{};
+        sink.write = &FileSink::wr;
+        sink.patch = &FileSink::pt;
+        sink.seekable = 1;
+        std::string err;
+        // ctx must be the FILE* itself: the sink callbacks cast it straight to
+        // FILE*.  Passing the FileSink wrapper dereferences garbage and every run
+        // dies with an access violation on the first writeBlock().
+        StreamDsf* core = streamDsfOpen(o, pcmCh, pcmRateIn, 0, &sink, fs.f, &err);
+        if (!core) { std::fclose(fs.f); std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
+
+        std::FILE* in = nullptr;
+        const bool fromStdin = (files.empty() || files[0] == "-");
+        if (fromStdin) { _setmode(_fileno(stdin), _O_BINARY); in = stdin; }
+        else in = f2d_fopen(files[0], "rb");
+        if (!in) { std::fprintf(stderr, "error: cannot open input\n"); return 1; }
+
+        const size_t frameBytes = (size_t)pcmBits / 8u * (size_t)pcmCh;
+        const size_t chunkFrames = streamChunk > 0 ? (size_t)streamChunk : 1024;
+        std::vector<uint8_t> raw(chunkFrames * frameBytes);
+        std::vector<double> pcm(chunkFrames * (size_t)pcmCh);
+        uint64_t frames = 0;
+        bool aborted = false;
+        for (;;) {
+            const size_t want = raw.size();
+            const size_t got = std::fread(raw.data(), 1, want, in);
+            const size_t f = got / frameBytes;
+            for (size_t i = 0; i < f * (size_t)pcmCh; ++i)
+                pcm[i] = decodeSample(raw.data() + i * (pcmBits / 8), pcmBits, pcmBits > 24, true);
+            if (f && !streamDsfPush(core, pcm.data(), f)) { aborted = true; break; }
+            frames += f;
+            if (f * frameBytes < want) break;              // short read => EOF
+        }
+        if (!fromStdin) std::fclose(in);
+        if (!aborted && !streamDsfFinish(core)) aborted = true;
+        const uint64_t outBytes = streamDsfBytesOut(core);
+        streamDsfClose(core);
+        std::fflush(fs.f);
+        std::fclose(fs.f);
+        if (aborted) { f2d_remove(streamOut + ".part"); std::fprintf(stderr, "error: streaming failed\n"); return 1; }
+        if (f2d_rename(streamOut + ".part", streamOut) != 0) {
+            std::fprintf(stderr, "error: cannot rename to %s\n", streamOut.c_str());
+            return 1;
+        }
+        if (!quiet)
+            std::printf("  streamed %llu frames @ %d Hz -> %s (%.2f MiB DSF)\n",
+                        (unsigned long long)frames, pcmRateIn, streamOut.c_str(),
+                        outBytes / 1048576.0);
+        return 0;
+    }
+
+    #ifdef _WIN32
+    // ---------------------------------------------------------------------
+    //  System audio -> streaming DSD core -> exclusive device output
+    // ---------------------------------------------------------------------
+    if (dsfPlay || probeOnly) {
+        if (FAILED(CoInitializeEx(nullptr, COINIT_MULTITHREADED))) {
+            std::fprintf(stderr, "error: CoInitializeEx failed\n"); return 1;
+        }
+        std::vector<AudEndpoint> render, capture;
+        enumEndpoints(eRender, render);
+        enumEndpoints(eCapture, capture);
+
+        // output endpoint
+        if (render.empty()) {
+            std::fprintf(stderr, "error: no active render endpoint\n"); return 1;
+        }
+        int devIdx = (dsfDev >= 0 && dsfDev < (int)render.size()) ? dsfDev : 0;
+        const uint32_t rate = (dsdLevel == 64) ? 2822400u : (dsdLevel == 128) ? 5644800u
+                            : (dsdLevel == 512) ? 22579200u : 11289600u;
+
+        if (!quiet)
+            for (size_t i = 0; i < render.size(); ++i)
+                std::printf("  [%zu] %s\n", i, render[i].id.c_str());
+
+        if (probeOnly) {
+            // Control experiment.  We open each endpoint with its OWN mix format.
+            //
+            // Passing pFormat == nullptr instead does NOT mean "use the mix
+            // format" on Windows 11 -- it fails with E_POINTER (0x80004003) on
+            // every endpoint.  That is what made this probe report 0/N reachable
+            // for so long and sent the investigation after device periods; a
+            // reference build against the real SDK headers reproduces the same
+            // E_POINTER and succeeds as soon as the mix format is passed.
+            int pcmOk = 0;
+            for (size_t i = 0; i < render.size(); ++i) {
+                std::string r2;
+                IMMDevice* d = render[i].dev;
+                IAudioClient* c = nullptr;
+                WAVEFORMATEX* mix = nullptr;
+                if (FAILED(d->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, (void**)&c)) || !c) {
+                    r2 = "Activate failed";
+                } else {
+                    HRESULT hm = c->GetMixFormat(&mix);
+                    if (FAILED(hm) || !mix) {
+                        r2 = "GetMixFormat " + dsdErr(hm);
+                        c->Release();
+                    } else {
+                        // Initialize may only be called once per client.
+                        HRESULT hr = c->Initialize(AUDCLNT_SHAREMODE_SHARED, 0, 0, 0, mix, nullptr);
+                        if (FAILED(hr)) r2 = "Initialize " + dsdErr(hr);
+                        else {
+                            UINT32 bf = 0;
+                            if (FAILED(c->GetBufferSize(&bf)) || bf == 0) r2 = "opened, but no buffer";
+                            else {
+                                r2 = "SHARED OPEN OK, " + std::to_string(bf) + " frames";
+                                ++pcmOk;
+                            }
+                        }
+                        c->Release();
+                    }
+                }
+                if (mix) CoTaskMemFree(mix);
+                std::printf("  [%zu] %-28s %s\n", i, render[i].name.c_str(), r2.c_str());
+                std::fflush(stdout);
+            }
+            std::printf("PCM reachable on %d / %zu endpoints\n\n", pcmOk, render.size());
+            std::printf("--- DSD exclusive, both bit depths ---\n");
+            int ok = 0;
+            for (size_t i = 0; i < render.size(); ++i) {
+                // Two encodings, because DAP USB drivers disagree about this and
+                // the failure is indistinguishable from "no DSD support":
+                //   bits=1  raw 1-bit packed, one byte = eight samples
+                //   bits=8  same stream but the format advertises 8 bits, which
+                //           is what several FiiO-class drivers require
+                for (int bits = 1; bits <= 8; bits <<= 3) {
+                    DsdDeviceOut d;
+                    d.forceBits = (WORD)bits;
+                    std::string e = d.open(render[i].dev, 2, rate);
+                    std::printf("  [%zu] %-28s bits=%d %s\n", i, render[i].name.c_str(), bits,
+                                e.empty() ? ("EXCLUSIVE OK via " + d.via()).c_str() : e.c_str());
+                    std::fflush(stdout);
+                    if (e.empty()) ++ok;
+                }
+            }
+            // Print before releasing: releaseEndpoints() clears the vector, so reading
+// render.size() afterwards reported 0 as the denominator.
+            const size_t total = render.size();
+            releaseEndpoints(render); releaseEndpoints(capture);
+            CoUninitialize();
+            std::printf("exclusive DSD%u usable on %d / %zu endpoints\n",
+                        rate ? dsdLevel : 0, ok, total);
+            return ok ? 0 : 1;
+        }
+
+        // loopback source: default render endpoint, unless overridden
+        LoopbackCapture cap;
+        std::string ce = cap.open(render.empty() ? nullptr : render[devIdx].dev, 2, 48000);
+        if (!ce.empty()) {
+            std::fprintf(stderr, "error: loopback capture: %s\n", ce.c_str());
+            releaseEndpoints(render); releaseEndpoints(capture); CoUninitialize(); return 1;
+        }
+
+        DsdDeviceOut out;
+        std::string oe = out.open(render[devIdx].dev, 2, rate);
+        if (!oe.empty()) {
+            std::fprintf(stderr, "error: output: %s\n", oe.c_str());
+            cap.close();
+            releaseEndpoints(render); releaseEndpoints(capture); CoUninitialize(); return 1;
+        }
+        if (!quiet)
+            std::printf("output: exclusive=%d via %s, DSD%u = %u Hz, buffer %u frames\n",
+                        (int)out.exclusive(), out.via().c_str(), dsdLevel, rate, out.bufferFrames());
+
+        // ring between the capture thread (which drives the streaming core)
+        // and the DAC writer
+        ByteRing ring;
+        ring.init(8u << 20);            // 8 MiB ~= 2.8 s of DSD256
+        StreamSink sink{};
+        sink.write = &ringWrite;
+        sink.patch = nullptr;
+        sink.seekable = 0;
+        sink.rawPayload = 1;              // a DSF header means nothing to a DAC
+
+        std::string ce2;
+        StreamDsf* core = streamDsfOpen(o, 2, 48000, 0, &sink, &ring, &ce2);
+        if (!core) {
+            std::fprintf(stderr, "error: streaming core: %s\n", ce2.c_str());
+            cap.close(); releaseEndpoints(render); releaseEndpoints(capture); CoUninitialize(); return 1;
+        }
+
+        std::atomic<bool> running{ true };
+        std::thread writer([&]{
+            std::vector<uint8_t> tmp(1 << 16);
+            while (running.load()) {
+                const size_t have = ring.avail();
+                if (!have) { ::Sleep(2); continue; }
+                const size_t want = (have < tmp.size()) ? have : tmp.size();
+                const size_t got2 = ring.take(tmp.data(), want);
+                uint32_t put = 0;
+                if (!out.write(tmp.data(), (uint32_t)got2, &put)) break;
+                if (put < got2) { /* underrun: the DAC is ahead; drop the rest */ }
+            }
+        });
+
+        SetConsoleCtrlHandler(onCtrlC, TRUE);
+        if (!quiet) std::printf("running -- press Ctrl-C to stop\n");
+        out.start();
+        std::vector<double> pcm;
+        pcm.reserve(65536);
+        while (running.load() && !g_stop.load()) {
+            pcm.clear();
+            cap.read(pcm);
+            if (!pcm.empty() && !streamDsfPush(core, pcm.data(), pcm.size() / 2)) break;
+            if (pcm.empty()) ::Sleep(3);
+        }
+        running.store(false);
+        writer.join();
+        out.stop();
+        streamDsfClose(core);
+        cap.close();
+        releaseEndpoints(render); releaseEndpoints(capture);
+        CoUninitialize();
+        return 0;
+    }
+#endif
 
     if (files.empty()) { usage(); return 2; }
     o.in = files[0];

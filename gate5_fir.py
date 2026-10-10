@@ -24,7 +24,7 @@ GOLD = r"H:\ALL_TO_DSD\golden\fir"
 SRC = r"H:\ALL_TO_DSD\golden\real32"
 WORK = r"H:\ALL_TO_DSD\gate5"
 CASES = ("asym", "impL", "impR", "alt", "full", "small")
-RATES = (64, 128)
+RATES = (256, 512)   # >=256 stays on the 1-bit DSF path (sec.116)
 OK, FAIL = "PASS", "FAIL"
 
 

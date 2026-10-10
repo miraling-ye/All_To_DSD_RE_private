@@ -99,6 +99,10 @@ struct Result {
     uint64_t frames = 0;
     uint64_t dsdSamples = 0;    // per channel
     uint64_t bytes = 0;         // output file size
+    std::string outPath;        // the file actually written.  Differs from
+                                // o.out on the -r<256 WAV path, which appends
+                                // ".wav"; anything offering a download has to
+                                // use this, not o.out.
     std::string note;           // e.g. "resampled 48000 -> 44100 Hz"
 };
 
@@ -108,5 +112,44 @@ bool convertFile(Options& o, Result& r,
 
 // starts the local web UI; blocks until the server stops
 int runWeb(int port, const std::string& dir, bool openBrowser);
+
+// ---------------------------------------------------------------------------
+//  Streaming DSD core
+//
+//  Same DSP as convertFile(), but PCM goes in in arbitrary chunks and DSF
+//  blocks come out, so a live source never has to be buffered.  Output is
+//  byte-for-byte identical to convertFile() on the same samples -- that is
+//  asserted by gate6_stream.py, not assumed.
+//
+//  The sink is a plain C struct of function pointers so this header stays
+//  free of C++ types.  patch() is how the DSF header gets its final sizes;
+//  a sink that cannot seek reports seekable = 0 and then refuses to open,
+//  because a DSF whose declared length is wrong will not play.
+// ---------------------------------------------------------------------------
+struct StreamSink {
+    // write n bytes; return false on error
+    bool (*write)(void* ctx, const void* data, size_t n);
+    // overwrite n bytes already written at absolute offset (needs seekable)
+    bool (*patch)(void* ctx, uint64_t offset, const void* data, size_t n);
+    int  seekable;                      // 1 if patch() is implemented
+    // 1 = emit no DSF header and skip the finish() fixups; the sink receives
+    // the raw 4096-byte DSD blocks only.  Required when the consumer is a DAC
+    // rather than a file -- a DSD header is meaningless to IAudioClient, and a
+    // live sink has nothing to seek back and patch.
+    int  rawPayload;
+};
+
+struct StreamDsf;
+
+StreamDsf* streamDsfOpen(const Options& o, int channels, int srcRate, int pcmRate,
+                         const StreamSink* sink, void* ctx, std::string* err);
+bool        streamDsfPush(StreamDsf* s, const double* interleaved, size_t frames);
+bool        streamDsfFinish(StreamDsf* s);
+void        streamDsfClose(StreamDsf* s);
+
+// progress so far, for a live UI; framesOut is per channel
+uint64_t    streamDsfFramesOut(const StreamDsf* s);
+uint64_t    streamDsfBytesOut(const StreamDsf* s);
+const std::string& streamDsfLatency(const StreamDsf* s);
 
 #endif

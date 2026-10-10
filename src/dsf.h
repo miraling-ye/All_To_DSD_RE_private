@@ -17,6 +17,9 @@ public:
 
     void writeBlock(const uint8_t* block4096);
     void setFrameCount(uint64_t frames);
+    uint64_t blocksWritten() const { return blocksWritten_; }
+    uint32_t blockSize() const { return 4096; }
+    int channelCount() const { return channels_; }
     void writeId3(const std::map<std::string, std::string>& tags);
     bool finish();
 

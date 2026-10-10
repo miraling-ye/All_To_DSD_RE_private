@@ -15,6 +15,11 @@
 #include <windows.h>
 #include "wpath.h"
 
+// psapi: the peak-working-set probe.  dbghelp: symbolising the crash report.
+// Both are in the import library of every modern Windows SDK.
+#include <psapi.h>
+#include <dbghelp.h>
+
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -154,6 +159,7 @@ code{font-family:var(--mono);font-size:12px;background:var(--panel2);padding:1px
     <button type="button" class="btn" data-preset="jm21l2">JM21 DSD256</button>
     <button type="button" class="btn" data-preset="clean">最低失真</button>
     <div class="note" id="presetNote" style="flex-basis:100%"></div>
+    <div class="note" id="chainNote" style="flex-basis:100%;color:var(--acc2)"></div>
   </div>
 
   <div class="row">
@@ -210,9 +216,37 @@ code{font-family:var(--mono);font-size:12px;background:var(--panel2);padding:1px
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
 const jobs=[]; let busy=false;
 
-function updTag(){ $('#tagmode').textContent='DSD'+$('#rate').value; updateProto(); }
+function updTag(){ $('#tagmode').textContent='DSD'+$('#rate').value; updateProto(); updateChain(); }
 function updateProto(){ const L=+$('#rate').value, t=+$('#taps').value||16; $('#proto').textContent=(L*t)+' 抽头原型'; }
+
+/* Show the actual signal chain.  "DSD64" does NOT mean 44.1 kHz -- it means
+   2.8224 MHz of 1-bit audio, and 44.1 kHz is only one of two ways to factor
+   that number.  The JM21 presets factor it as 88.2 kHz x 32 (the device core
+   always interpolates 32:1), so a DSD64 job there legitimately produces an
+   88.2 kHz file, which looks wrong until you see where the number comes from.
+   Both branches are fully determined by the rate selector, so show them. */
+function updateChain(){
+  const L=+$('#rate').value;
+  const dsd=2822400*Math.pow(2, Math.round(Math.log2(L/64)));
+  const khz=v=>{ v/1000; return (v/1000).toFixed(v%1000?1:0)+' kHz'; };
+  if($('#jm21').checked){
+    $('#chainNote').textContent =
+      '设备链：输入 PCM '+khz(dsd/32)+' → 插值 ×32 → 1-bit '+khz(dsd)+
+      '　（所以 DSD64 的中间 WAV 是 '+khz(dsd/32)+'，不是 44.1 kHz；这样能完整保留 48 kHz 源的 24 kHz 带宽）';
+  }else{
+    // the FIR base is picked by planRate(): the largest of 44100 x 2^n that is
+    // still <= the source rate, subject to the interpolation factor staying
+    // >= 64.  It therefore depends on the input, so state the rule rather than
+    // pretend to know a number we do not have yet.
+    $('#chainNote').textContent =
+      'FIR 链：输入 PCM = 不超过源采样率的最大 44.1/88.2/176.4 kHz 基准（插值倍数须 ≥64）'+
+      ' → 插值 ×'+L+' → 1-bit '+khz(dsd)+
+      (L<256 ? '　（低于 DSD256 时不做 1-bit，直接输出该基准速率的 24-bit WAV）' : '')+
+      '　44.1 与 48 kHz 源通常落在 44.1 kHz 基准';
+  }
+}
 $('#rate').addEventListener('change',updTag);
+$('#jm21').addEventListener('change',updateChain);
 $('#taps').addEventListener('input',updateProto); updTag();
 
 /* ---- parameter presets ---------------------------------------------------
@@ -226,10 +260,10 @@ const PRESETS = {
             note:'推荐听感（FIR 路径）：默认 -3 dB + 0.05 抖动。滤波过冲约 1.9 dB，0 dB 会让瞬态压过 1-bit 级；抖动抑制量化极限环。' },
   jm21l0: { rate:'64', shaper:'4', leak:'0.60', taps:'16', gain:'0',   dither:'0',
             jm21:true,  jm21mode:'0',
-            note:'JM21 真实路径 level 0（设备默认档）：DSD64 2.8224 MHz，8 抽头，0 dB 无抖动，与固件逐字节一致。' },
+            note:'JM21 真实路径 level 0（设备默认档）：DSD64 = 2.8224 MHz 的 1-bit 流，8 抽头，0 dB 无抖动，与固件逐字节一致。注意设备核恒定 ×32，所以中间 PCM 是 88.2 kHz 而不是 44.1 kHz —— 这不是错，能完整保住 48 kHz 源的 24 kHz 带宽。' },
   jm21l2: { rate:'256', shaper:'4', leak:'0.60', taps:'16', gain:'0',   dither:'0',
             jm21:true,  jm21mode:'2',
-            note:'JM21 真实路径 level 2（高档位）：DSD256 11.2896 MHz，4 抽头，0 dB 无抖动。' },
+            note:'JM21 真实路径 level 2（高档位）：DSD256 = 11.2896 MHz 的 1-bit 流（中间 PCM 352.8 kHz），4 抽头，0 dB 无抖动。' },
   clean:  { rate:'256', shaper:'4', leak:'0.60', taps:'64', gain:'-3',  dither:'0.05',
             jm21:false, jm21mode:'0',
             note:'最低失真（较慢）：DSD256 + 64 每相抽头，整形噪声推得更高、带内更好，文件约 4 倍。' },
@@ -301,9 +335,23 @@ function render(){
     tr.children[0].textContent=j.name;
     const s=tr.children[1]; s.textContent=j.msg||({wait:'等待',run:'转换中',ok:'完成',err:'失败'})[j.st]; s.className='st '+j.st;
     tr.children[2].firstChild.firstChild.style.width=(j.pct*100).toFixed(1)+'%';
-    tr.children[3].textContent=j.out||(j.note||'');
+    // size alone hides the thing that matters here: which PCM rate the chain
+    // actually ran at.  A DSD64 JM21 job is an 88.2 kHz signal, not a 44.1 kHz
+    // one, and the row used to say nothing about it.
+    tr.children[3].innerHTML='';
+    if(j.st==='ok'){
+      const r=[]; if(j.inRate) r.push('源 '+j.inRate+' Hz');
+      if(j.pcmRate) r.push('链上 PCM '+j.pcmRate+' Hz');
+      if(j.dsdRate) r.push('1-bit '+j.dsdRate+' Hz'); else if(j.pcmRate) r.push('24-bit WAV');
+      if(r.length) tr.children[3].appendChild(Object.assign(document.createElement('div'),{textContent:r.join(' → ')}));
+      if(j.out) tr.children[3].appendChild(Object.assign(document.createElement('div'),{textContent:j.out,style:'opacity:.7'}));
+    } else {
+      tr.children[3].textContent=j.out||(j.note||'');
+    }
     const a=tr.children[4]; a.innerHTML='';
-    if(j.st==='ok'&&j.id)  { const b=document.createElement('a'); b.href='/download?id='+j.id; b.textContent='下载 DSF'; a.appendChild(b); }
+    if(j.st==='ok'&&j.id)  { const b=document.createElement('a'); b.href='/download?id='+j.id;
+      // the file is a .wav, not a .dsf, whenever the rate is below DSD256
+      b.textContent='下载 '+((j.name&&j.name.split('.').pop())||'DSF').toUpperCase(); a.appendChild(b); }
   });
   $('#queue').textContent = jobs.filter(j=>j.st==='wait').length+' 个待转换';
 }
@@ -325,11 +373,24 @@ async function upload(j){
 }
 function fmt(b){ return b>=1073741824? (b/1073741824).toFixed(2)+' GiB' : (b/1048576).toFixed(1)+' MiB'; }
 
+/* One poll, with a few retries.  A conversion runs for minutes and the loop
+   hits the server 5x a second the whole time, so a single dropped connection
+   should not end the job with a raw "Failed to fetch" -- that message gave no
+   clue whether the conversion died or the server did. */
+async function jobOnce(id){
+  for(let a=0;a<5;a++){
+    try{ const r=await fetch('/api/job?id='+id); if(r.ok) return await r.json(); }
+    catch(e){ /* server not answering right now */ }
+    await new Promise(r=>setTimeout(r,200*(a+1)));
+  }
+  throw new Error('无法连接本地服务器（可能已关闭），请重新启动 flac2dsf --web 后再试');
+}
+
 async function poll(j){
   for(;;){
     if(j.st!=='run') return;
-    const d=await (await fetch('/api/job?id='+j.id)).json();
-    if(d.done||d.err){ j.st=d.err?'err':'ok'; j.pct=1; j.msg=d.err||''; j.out=fmt(d.bytes||0); j.dsdRate=d.dsdRate; j.frames=d.frames; j.channels=d.channels; j.note=d.note; j.inRate=d.inRate; render(); return; }
+    const d=await jobOnce(j.id);
+    if(d.done||d.err){ j.st=d.err?'err':'ok'; j.pct=1; j.msg=d.err||''; j.out=fmt(d.bytes||0); j.dsdRate=d.dsdRate; j.frames=d.frames; j.channels=d.channels; j.note=d.note; j.inRate=d.inRate; j.pcmRate=d.pcmRate; j.name=d.name; render(); return; }
     j.pct=0.35+0.65*d.progress; j.msg=d.stage||'转换中'; render();
     await new Promise(r=>setTimeout(r,220));
   }
@@ -395,6 +456,7 @@ struct Job {
     uint64_t bytes = 0, frames = 0, dsdSamples = 0;
     uint32_t dsdRate = 0;
     uint32_t inRate = 0;
+    uint32_t pcmRate = 0;   // rate actually fed to the interpolator
     std::string note;
     int channels = 0;
 };
@@ -489,6 +551,19 @@ std::string tmpDir() {
     return ".\\";
 }
 
+// What the pipeline can actually decode.  Two independent filters apply to
+// every input -- the browser's isAudio() and this one -- and they drifted
+// apart twice (sec.118), so keep the extension set identical on both sides:
+// add here and in kUI's isAudio() regex in the same edit.
+static bool isAudioExt(const std::string& lowerExt) {
+    static const char* kExt[] = {
+        ".flac", ".wav", ".wave", ".aif", ".aiff", ".aifc", ".w64", ".rf64", ".caf",
+        ".m4a", ".mp4", ".aac", ".mp3", ".ogg", ".opus", ".wma", ".ape", ".wv"
+    };
+    for (const char* e : kExt) if (lowerExt == e) return true;
+    return false;
+}
+
 // ---------------------------------------------------------------- janitor
 // Every uploaded track lands in %TEMP%\flac2dsf-<pid>-<seq>\ and is kept
 // there afterwards so the result can still be downloaded.  A DSD256 render of
@@ -557,7 +632,12 @@ static void sweepTemp(unsigned long long staleMinutes) {
 static void janitorThread() {
     for (;;) {
         ::Sleep(5 * 60 * 1000);
-        sweepTemp(60);
+        // An exception escaping a detached thread calls std::terminate and
+        // takes the whole server with it, silently.  Sweeping is housekeeping;
+        // it is never worth that.
+        try { sweepTemp(60); }
+        catch (const std::exception& e) { std::printf("   sweep failed: %s\n", e.what()); std::fflush(stdout); }
+        catch (...) { std::printf("   sweep failed: unknown error\n"); std::fflush(stdout); }
     }
 }
 
@@ -607,9 +687,37 @@ std::string jobJson(const Job& j) {
     s += ",\"dsdRate\":" + std::to_string(j.dsdRate);
     s += ",\"channels\":" + std::to_string(j.channels);
     s += ",\"inRate\":" + std::to_string(j.inRate);
+    s += ",\"pcmRate\":" + std::to_string(j.pcmRate);
+    s += ",\"name\":\"" + jsonEscape(j.downloadName) + "\"";
     s += ",\"note\":\"" + jsonEscape(j.note) + "\"";
     s += "}";
     return s;
+}
+
+// Two small probes used by the job wrapper below.  Peak working set is
+// logged around every job: if the server is ever killed for memory, this is
+// where it will show.
+void logLine(const std::string& s) {
+    std::printf("%s\n", s.c_str());
+    std::fflush(stdout);
+}
+
+double peakWorkingSetMiB() {
+    PROCESS_MEMORY_COUNTERS pmc;
+    std::memset(&pmc, 0, sizeof pmc);
+    pmc.cb = sizeof pmc;
+    if (!GetProcessMemoryInfo(GetCurrentProcess(), &pmc, sizeof pmc)) return -1.0;
+    return (double)pmc.PeakWorkingSetSize / (1024.0 * 1024.0);
+}
+
+// What the server was doing when it died.  Written by the job thread, read by
+// the crash handler -- deliberately lock-free, because taking a mutex inside an
+// unhandled-exception filter on a possibly-corrupt heap is how you lose the
+// report you were trying to write.
+char g_currentJob[256] = "idle";
+
+static void noteJob(const char* s) {
+    std::snprintf(g_currentJob, sizeof g_currentJob, "%s", s);
 }
 
 void startJob(std::shared_ptr<Job> job, Options o) {
@@ -618,6 +726,10 @@ void startJob(std::shared_ptr<Job> job, Options o) {
             std::lock_guard<std::mutex> lk(g_tmpM);
             g_tmpLive.insert(job->dir);
         }
+        noteJob(o.in.c_str());
+        logLine("   job start: " + o.in.substr(o.in.find_last_of('\\') + 1) +
+                " -> " + std::to_string(o.L) + "x, peak WS before " +
+                std::to_string((long)peakWorkingSetMiB()) + " MiB");
         Result r;
         try {
             bool ok = convertFile(o, r, [&](double v, const char* stage) {
@@ -636,8 +748,19 @@ void startJob(std::shared_ptr<Job> job, Options o) {
             job->dsdSamples = r.dsdSamples;
             job->dsdRate = r.dsdRate;
             job->inRate = r.inRate;
+            job->pcmRate = r.pcmRate;
             job->note = r.note;
             job->channels = r.channels;
+            // The -r<256 WAV path writes "<name>.dsf.wav", so the job must
+            // follow Result::outPath.  Pointing the download at o.out instead
+            // is what produced "file gone" for every low-rate conversion.
+            if (!r.outPath.empty()) {
+                job->path = r.outPath;
+                const size_t bs = r.outPath.find_last_of('\\');
+                const std::string base = bs == std::string::npos
+                                       ? r.outPath : r.outPath.substr(bs + 1);
+                if (!base.empty()) job->downloadName = base;
+            }
         } catch (const std::exception& e) {
             std::lock_guard<std::mutex> lk(job->m);
             job->done = true;
@@ -645,6 +768,14 @@ void startJob(std::shared_ptr<Job> job, Options o) {
             job->stage = "failed";
             job->err = std::string("internal error: ") + e.what();
             std::printf("   job failed: %s\n", e.what()); std::fflush(stdout);
+        } catch (...) {
+            // same reason as the janitor: escaping a detached thread is fatal
+            std::lock_guard<std::mutex> lk(job->m);
+            job->done = true;
+            job->progress = 1.0;
+            job->stage = "failed";
+            job->err = "internal error (unknown exception)";
+            std::printf("   job failed: unknown exception\n"); std::fflush(stdout);
         }
         // the scratch dir stays on disk for the download; the janitor removes
         // it once it has been quiet for an hour
@@ -652,6 +783,8 @@ void startJob(std::shared_ptr<Job> job, Options o) {
             std::lock_guard<std::mutex> lk(g_tmpM);
             g_tmpLive.erase(job->dir);
         }
+        logLine("   job end:   peak WS after " + std::to_string((long)peakWorkingSetMiB()) + " MiB");
+        noteJob("idle");
     }).detach();
 }
 
@@ -750,9 +883,16 @@ auto finish = [&]() { ::closesocket(s); };
             if (h != INVALID_HANDLE_VALUE) {
                 do {
                     std::string n = fd.cFileName;
-                    std::string e = n.size() > 4 ? n.substr(n.find_last_of('.')) : "";
+                    // find_last_of returns npos when there is no dot, and
+                    // substr(npos) throws -- the "n.size() > 4" guard that used
+                    // to stand here did not actually rule that out (a 5-char
+                    // name like "ASU01" passed it).  Also: this filter listed
+                    // only 3 extensions while the pipeline accepts 18, so the
+                    // local-folder list silently hid every m4a/mp3.
+                    const size_t dot = n.find_last_of('.');
+                    std::string e = dot == std::string::npos ? "" : n.substr(dot);
                     for (auto& c : e) c = (char)tolower((unsigned char)c);
-                    if (e != ".flac" && e != ".wav" && e != ".wave") continue;
+                    if (!isAudioExt(e)) continue;
                     if (!n.empty() && n[0] == '.') continue;
                     // GetFileExInfoStandard fills a whole WIN32_FILE_ATTRIBUTE_DATA
                     // (not just an 8 byte LARGE_INTEGER) - undersizing it smashed
@@ -912,7 +1052,91 @@ auto finish = [&]() { ::closesocket(s); };
 
 } // namespace
 
-int runWeb(int port, const std::string& dir, bool openBrowser) {
+// The server has now died twice mid-conversion with no crash record, no
+// "accept loop ended", and an exit code that matches neither a CRT abort nor
+// an SEH exception -- so the process was being removed from outside while a
+// job was running.  Guessing which of those it is does not converge; make the
+// process say what happened to it instead.  Cheap, and it is the only thing
+// that can settle it.
+static void installCrashHandlers(const std::string& logPath) {
+    static std::string g_log;
+    g_log = logPath;
+    std::set_terminate([]() {
+        FILE* f = std::fopen(g_log.c_str(), "a");
+        if (f) { std::fprintf(f, "[fatal] std::terminate reached\n"); std::fclose(f); }
+        std::abort();
+    });
+    SetUnhandledExceptionFilter([](EXCEPTION_POINTERS* ep) -> LONG {
+        FILE* f = std::fopen(g_log.c_str(), "a");
+        auto say = [&](const char* s) {
+            if (f) std::fputs(s, f);
+            std::fputs(s, stderr);
+        };
+        const DWORD code = ep && ep->ExceptionRecord ? ep->ExceptionRecord->ExceptionCode : 0;
+        void* addr = ep && ep->ExceptionRecord ? ep->ExceptionRecord->ExceptionAddress : nullptr;
+        // for an access violation this is the address that was actually
+        // touched -- usually the more informative half of the pair
+        void* target = nullptr;
+        if (ep && ep->ExceptionRecord && ep->ExceptionRecord->NumberParameters >= 2)
+            target = (void*)ep->ExceptionRecord->ExceptionInformation[1];
+        char buf[320];
+        std::snprintf(buf, sizeof buf, "[fatal] exception 0x%08lX at %p, target %p\n",
+                      (unsigned long)code, addr, target);
+        say(buf);
+        std::snprintf(buf, sizeof buf, "       job: %s\n", g_currentJob);
+        say(buf);
+
+        // Symbolise.  Our own exe is a static, unstripped build, so the
+        // addresses inside it resolve to function names; anything else comes
+        // back as module+offset, which is still enough to name the DLL.
+        // MinGW declares SYMBOL_INFO::Name as char[1], so the name cannot be
+        // pointed at a separate buffer; lay the three fields out flat instead,
+        // which is exactly the struct's real layout.
+        struct SymBuf {
+            ULONG64 sizeOfStruct;
+            ULONG64 maxNameLen;
+            char    name[512];
+        };
+        auto resolve = [&](void* a, char* out, size_t outN) -> bool {
+            SymBuf sb; memset(&sb, 0, sizeof sb);
+            sb.sizeOfStruct = sizeof(SYMBOL_INFO);
+            sb.maxNameLen = 511;
+            DWORD64 disp = 0;
+            PSYMBOL_INFO si = (PSYMBOL_INFO)&sb;
+            if (!SymFromAddr(GetCurrentProcess(), (DWORD64)a, &disp, si)) return false;
+            std::snprintf(out, outN, "%s + 0x%llx", sb.name, (unsigned long long)disp);
+            return true;
+        };
+
+        SymInitialize(GetCurrentProcess(), nullptr, TRUE);
+        char sym[560];
+        if (resolve(addr, sym, sizeof sym)) {
+            std::snprintf(buf, sizeof buf, "       at %s\n", sym);
+        } else {
+            std::snprintf(buf, sizeof buf, "       at %p (no symbol)\n", addr);
+        }
+        say(buf);
+        void* frames[32];
+        const WORD n = RtlCaptureStackBackTrace(0, 32, frames, nullptr);
+        for (WORD i = 0; i < n && i < 24; ++i) {
+            if (resolve(frames[i], sym, sizeof sym))
+                std::snprintf(buf, sizeof buf, "       #%u %s\n", (unsigned)i, sym);
+            else
+                std::snprintf(buf, sizeof buf, "       #%u %p\n", (unsigned)i, frames[i]);
+            say(buf);
+        }
+        SymCleanup(GetCurrentProcess());
+        if (f) std::fclose(f);
+        std::fflush(stderr);
+        return EXCEPTION_EXECUTE_HANDLER;
+    });
+}
+
+int runWeb(int port, const std::string& dir, bool openBrowser) {    {
+        char t[MAX_PATH + 1] = {0};
+        const DWORD n = GetTempPathA(MAX_PATH, t);
+        installCrashHandlers(std::string(t, n) + "flac2dsf-server.log");
+    }
     WSADATA wsa;
     if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) { std::fprintf(stderr, "WSAStartup failed\n"); return 1; }
 
@@ -963,11 +1187,12 @@ int runWeb(int port, const std::string& dir, bool openBrowser) {
         if (c == INVALID_SOCKET) {
             // A client that resets a connection can make accept() fail; that is
             // not fatal - keep serving.  Only a dead listener ends the loop.
+            // WSAENOBUFS in particular is transient (Windows raises it when the
+            // accept backlog is full, which a browser's poll loop can do), so
+            // it must NOT end the loop: that turned a momentary stall into a
+            // dead server and the page just showed "Failed to fetch".
             int e = WSAGetLastError();
-                    if (e == WSAECONNRESET || e == WSAECONNABORTED || e == WSAEINTR ||
-                e == WSAEWOULDBLOCK || e == WSAEINPROGRESS)
-                continue;
-            if (e == WSAEINVAL || e == WSAENOTSOCK || e == WSAENOBUFS)
+            if (e == WSAEINVAL || e == WSAENOTSOCK)
                 break;
             continue;
         }
