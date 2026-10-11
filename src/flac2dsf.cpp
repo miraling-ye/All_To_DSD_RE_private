@@ -2041,6 +2041,13 @@ static const GUID kSubtypePcm =
 static const DWORD kEUDNActive = 0x1;          // EUDN_ACTIVE_DEVICES
 static const DWORD kLoopback    = 0x00020000;  // AUDCLNT_STREAMFLAGS_LOOPBACK
 
+// __uuidof(IAudioCaptureClient) does not yield the right GUID under this MinGW
+// toolchain -- QueryInterface for it fails with E_NOINTERFACE -- so spell the
+// interface id out.  Value matches DEFINE_GUID(IID_IAudioCaptureClient, ...) in
+// mingw audioclient.h and the MIDL_INTERFACE string in the real SDK.
+static const GUID kIidCaptureClient =
+    {0xc8adbd64, 0xe71e, 0x48a0, {0xa4, 0xde, 0x18, 0x5c, 0x39, 0x5c, 0xd3, 0x17}};
+
 static std::string dsdErr(HRESULT hr) {
     char b[160];
     const char* nm = nullptr;
@@ -2351,41 +2358,84 @@ class LoopbackCapture {
 public:
     ~LoopbackCapture() { close(); }
 
-    std::string open(IMMDevice* dev, int channels, uint32_t rate)
+uint32_t rate()     const { return rate_; }
+    int      channels() const { return channels_; }
+
+    // A loopback stream must be opened in the RENDER endpoint's own mix format.
+    // Asking for a rate of our own choosing is rejected with
+    // AUDCLNT_E_UNSUPPORTED_FORMAT: the FiiO M series mixes at 384 kHz, so the
+    // hardcoded 48 kHz this used to request could never open on it.  The true
+    // rate and channel count come from GetMixFormat and are handed back so the
+    // DSD pipeline resamples from the right place.
+    std::string open(IMMDevice* dev)
     {
         close();
-        channels_ = channels;
         if (FAILED(dev->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, (void**)&client_)))
             return "Activate(IAudioClient) failed";
 
-        // This must be a real WAVEFORMATEXTENSIBLE.  Declaring a WAVEFORMATEX and
-// casting it writes dwChannelMask (offset 20) and SubFormat (offset 24..31)
-// past the end of an 18-byte stack object.
+        WAVEFORMATEX* mix = nullptr;
+        HRESULT hr = client_->GetMixFormat(&mix);
+        if (FAILED(hr) || !mix) return "GetMixFormat " + dsdErr(hr);
+
+        rate_     = mix->nSamplesPerSec;
+        channels_ = (int)mix->nChannels;
+        if (channels_ < 1 || channels_ > 2) {
+            char b[128];
+            _snprintf_s(b, sizeof b, _TRUNCATE,
+                        "mix format has %d channels, the streaming core handles 1-2",
+                        channels_);
+            CoTaskMemFree(mix);
+            return b;
+        }
+        // WAVEFORMATEXTENSIBLE keeps the real subformat at offset 24.
+        const bool mixIsFloat =
+            (mix->wFormatTag == WAVE_FORMAT_IEEE_FLOAT) ||
+            (mix->wFormatTag == WAVE_FORMAT_EXTENSIBLE && mix->wBitsPerSample == 32 &&
+             std::memcmp((const char*)mix + 24, &kSubtypeIeeeFloat, 16) == 0);
+
+        // Ask for IEEE float at the mix rate; let the engine convert when the mix
+        // format is not already float.  This must be a real
+        // WAVEFORMATEXTENSIBLE -- declaring a WAVEFORMATEX and casting it writes
+        // dwChannelMask and SubFormat past the end of an 18-byte stack object.
         WAVEFORMATEXTENSIBLE fx;
         std::memset(&fx, 0, sizeof fx);
         fx.Format.wFormatTag      = WAVE_FORMAT_EXTENSIBLE;
-        fx.Format.nChannels       = (WORD)channels;
-        fx.Format.nSamplesPerSec  = rate;
+        fx.Format.nChannels       = (WORD)channels_;
+        fx.Format.nSamplesPerSec  = rate_;
         fx.Format.wBitsPerSample  = 32;
-        fx.Format.nBlockAlign     = (WORD)(channels * 4);
-        fx.Format.nAvgBytesPerSec = rate * (DWORD)(channels * 4);
+        fx.Format.nBlockAlign     = (WORD)(channels_ * 4);
+        fx.Format.nAvgBytesPerSec = rate_ * (DWORD)(channels_ * 4);
         fx.Format.cbSize          = 22;
         fx.Samples.wValidBitsPerSample = 32;
-        fx.dwChannelMask          = (channels >= 2) ? 0x3 : 0x4;
+        fx.dwChannelMask          = (channels_ >= 2) ? 0x3 : 0x4;
         fx.SubFormat              = kSubtypeIeeeFloat;
 
         // LOOPBACK only exists in shared mode; that is a Windows constraint.
-        // No EVENTCALLBACK: this loopback path polls GetNextPacketSize rather
-        // than waiting on an event, and asking for callback mode without ever
-        // calling SetEventHandle fails with AUDCLNT_E_EVENTHANDLE_NOT_SET.
-        HRESULT hr = client_->Initialize(AUDCLNT_SHAREMODE_SHARED,
-                                         AUDCLNT_STREAMFLAGS_LOOPBACK,
-                                         0, 0, (const WAVEFORMATEX*)&fx, nullptr);
-        if (FAILED(hr)) return "Initialize(loopback) " + dsdErr(hr);
+        // No EVENTCALLBACK: this path polls GetNextPacketSize rather than waiting
+        // on an event, and asking for callback mode without ever calling
+        // SetEventHandle fails with AUDCLNT_E_EVENTHANDLE_NOT_SET.
+        DWORD flags = AUDCLNT_STREAMFLAGS_LOOPBACK;
+        if (!mixIsFloat) flags |= AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM;
+        hr = client_->Initialize(AUDCLNT_SHAREMODE_SHARED, flags, 0, 0,
+                                 (const WAVEFORMATEX*)&fx, nullptr);
+        if (FAILED(hr)) {
+            char b[224];
+            _snprintf_s(b, sizeof b, _TRUNCATE,
+                        "Initialize(loopback) %s [mix: tag=0x%04X %u ch %u Hz %u-bit]",
+                        dsdErr(hr).c_str(), mix->wFormatTag, mix->nChannels,
+                        mix->nSamplesPerSec, mix->wBitsPerSample);
+            CoTaskMemFree(mix);
+            return b;
+        }
+        CoTaskMemFree(mix);
 
-        if (FAILED(client_->GetMixFormat(&mix_))) return "GetMixFormat failed";
         if (FAILED(client_->GetBufferSize(&bufFrames_))) return "GetBufferSize failed";
-        if (FAILED(client_->QueryInterface(__uuidof(IAudioCaptureClient), (void**)&cap_))) return "QueryInterface(IAudioCaptureClient) failed";
+        HRESULT hq = client_->QueryInterface(kIidCaptureClient, (void**)&cap_);
+        if (FAILED(hq) || !cap_)
+            return std::string("QueryInterface(IAudioCaptureClient) ") + dsdErr(hq) +
+                   " -- the endpoint opened but exposes no capture interface, so this\n"
+                   "                 render endpoint cannot be loopback-captured at all.\n"
+                   "                 Verify with tools/sdk_loopback.exe (real SDK reference).";
         if (FAILED(client_->Start())) return "Start failed";
         return "";
     }
@@ -2399,37 +2449,32 @@ public:
             DWORD flags = 0;
             if (FAILED(cap_->GetBuffer(&p, &avail, &flags, nullptr, nullptr))) return false;
             if (avail) {
-                const uint32_t bytes = avail * (uint32_t)mix_->nBlockAlign;
-                const uint32_t n = bytes / 4u;
-                const int chn = (int)mix_->nChannels;
+                const uint32_t n = avail * (uint32_t)channels_;
                 for (uint32_t i = 0; i < n; ++i) {
                     float f;
                     std::memcpy(&f, p + i * 4, 4);
-                    if (chn > 0) dst.push_back((double)f);
+                    dst.push_back((double)f);
                 }
                 cap_->ReleaseBuffer(avail);
                 if (dst.size() >= 32768) return true;     // enough to hand over
             }
-            if (flags & AUDCLNT_BUFFERFLAGS_SILENT) { /* silence: nothing to copy */ }
             if (!avail) return true;                     // nothing more right now
         }
     }
-
     void close()
     {
         if (client_) client_->Stop();
         if (cap_) cap_->Release();
         if (client_) client_->Release();
         cap_ = nullptr; client_ = nullptr;
-        if (mix_) CoTaskMemFree(mix_); mix_ = nullptr;
     }
 
 private:
     IAudioClient* client_ = nullptr;
     IAudioCaptureClient* cap_ = nullptr;
-    WAVEFORMATEX* mix_ = nullptr;
     UINT32 bufFrames_ = 0;
     int channels_ = 2;
+    uint32_t rate_ = 48000;      // from the endpoint mix format, not assumed
 };
 #endif
 
@@ -2812,13 +2857,17 @@ else if (a == "--jm21-mode") o.jm21Mode = std::atoi(need("--jm21-mode"));
             return ok ? 0 : 1;
         }
 
-        // loopback source: default render endpoint, unless overridden
+        // loopback source: the capture endpoint's own mix format decides the
+        // sample rate, so nothing about it may be assumed here.
         LoopbackCapture cap;
-        std::string ce = cap.open(render.empty() ? nullptr : render[devIdx].dev, 2, 48000);
+        std::string ce = cap.open(render.empty() ? nullptr : render[devIdx].dev);
         if (!ce.empty()) {
             std::fprintf(stderr, "error: loopback capture: %s\n", ce.c_str());
             releaseEndpoints(render); releaseEndpoints(capture); CoUninitialize(); return 1;
         }
+        if (!quiet)
+            std::printf("loopback: %u Hz, %d ch from the endpoint mix format\n",
+                        cap.rate(), cap.channels());
 
         DsdDeviceOut out;
         std::string oe = out.open(render[devIdx].dev, 2, rate);
@@ -2842,7 +2891,7 @@ else if (a == "--jm21-mode") o.jm21Mode = std::atoi(need("--jm21-mode"));
         sink.rawPayload = 1;              // a DSF header means nothing to a DAC
 
         std::string ce2;
-        StreamDsf* core = streamDsfOpen(o, 2, 48000, 0, &sink, &ring, &ce2);
+        StreamDsf* core = streamDsfOpen(o, cap.channels(), cap.rate(), 0, &sink, &ring, &ce2);
         if (!core) {
             std::fprintf(stderr, "error: streaming core: %s\n", ce2.c_str());
             cap.close(); releaseEndpoints(render); releaseEndpoints(capture); CoUninitialize(); return 1;
@@ -2870,7 +2919,7 @@ else if (a == "--jm21-mode") o.jm21Mode = std::atoi(need("--jm21-mode"));
         while (running.load() && !g_stop.load()) {
             pcm.clear();
             cap.read(pcm);
-            if (!pcm.empty() && !streamDsfPush(core, pcm.data(), pcm.size() / 2)) break;
+            if (!pcm.empty() && !streamDsfPush(core, pcm.data(), pcm.size() / (size_t)cap.channels())) break;
             if (pcm.empty()) ::Sleep(3);
         }
         running.store(false);
