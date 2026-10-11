@@ -10683,3 +10683,90 @@ GATE 5 PASS，GATE 5b PASS（均在最终二进制上重跑）。
 「门禁全绿」不等于「路径全绿」。这次六条用例里有四条与出问题的代码路径无关，而**唯一会走那条路径的用例根本不存在**。新增覆盖应当以「哪条代码路径没被执行过」为准，而不是以「测了几组参数」为准——尤其当不同分支使用不同的魔法数字时。
 
 > 证据强度：§124.1–124.4 为 JM21 measured（原始字节比对 + 门禁）；§124.5 中 `finish()` 的不一致为源码检查，其**无实测差异**已由 A/B 对照实测确认。
+### 125. 独占判定方法论更正，以及本机 WASAPI 数据通路实测（2026-10-11）
+
+本节推翻 §122 里的一条结论。先说被推翻的，再说新发现的。
+
+> 证据强度：§125.1–§125.4 为 **JM21 measured**（全部由真 SDK 独立二进制在最终机器上实测得到，HRESULT 逐条记录）；§125.5 为 **JM21 measured**，但**成因未定**，不得写成结论。
+
+#### 125.1 IsFormatSupported 在本机不可信，独占其实可用
+
+旧结论（§122）：六个渲染端点 `IsFormatSupported(AUDCLNT_SHAREMODE_EXCLUSIVE, ...)` 全部返回 `0x88890008`，据此判定「本机独占被系统全局拒绝」。
+
+实测反证（`tools/sdk_init.exe`，真 SDK）：
+
+```
+B 48k/2/16 pcm   Initialize 0x00000000 S_OK  -> GetBufferSize = 3840 frames
+D shared         Initialize 0x00000000 S_OK  -> GetBufferSize = 1056 frames
+```
+
+六个渲染端点全部 `S_OK`，且**非提权进程**、**非 Administrators 组成员**下同样成立。同��份格式经 `IsFormatSupported(AUDCLNT_SHAREMODE_EXCLUSIVE, ...)` 却返回 `0x88890008`。
+
+结论：**在本机上 `IsFormatSupported` 对独占模式一律返回 `AUDCLNT_E_UNSUPPORTED_FORMAT`，包括随后被 `Initialize` 接受为 `S_OK` 的格式**。任何以它为判据的独占探测都会得出「0/36」这种假阴性。唯一可信的判据是 `Initialize` 的实际 HRESULT。
+
+#### 125.2 错误码与常量真值
+
+`Audioclient.h` 10.0.26100.0：
+
+```
+AUDCLNT_E_UNSUPPORTED_FORMAT          AUDCLNT_ERR(0x008) = 0x88890008
+AUDCLNT_E_EXCLUSIVE_MODE_NOT_ALLOWED AUDCLNT_ERR(0x00e) = 0x8889000e
+AUDCLNT_E_INVALID_DEVICE_PERIOD       AUDCLNT_ERR(0x020) = 0x88890020
+```
+
+`0x88890008` 是「格式不支持」，**不是**「独占被拒」。本机从未返回过 `0x8889000e`。此前把两者混为一谈，是「独占不可用」误判的源头之一。
+
+`AUDCLNT_STREAMFLAGS_*` 定义在 `AudioSessionTypes.h`（不在 `Audioclient.h`）：`LOOPBACK=0x20000`、`EVENTCALLBACK=0x40000`、`AUTOCONVERTPCM=0x80000000`。`AUDCLNT_STREAMOPTIONS_RAW=0x1`、`_MATCH_FORMAT=0x2`、`_AMBISONICS=0x4`、`_POST_VOLUME_LOOPBACK=0x8`。
+
+#### 125.3 各驱动独占速率上限（Initialize 真值，13 形状 × 15 速率）
+
+| 端点 | 设备 | 驱动 | 独占最高速率 | 可用位深 |
+|---|---|---|---|---|
+| `{eb41f7cc}` 扬声器 | FiiO M series | fiio_usbaudioks.sys 6.16.0.19738 | **384000** | 16/24/32 整数 PCM |
+| `{d941e47a}` 耳机 | iBasso DC03-Pro | BvoHdUAC.sys | **384000** | 16/24/32 整数 PCM |
+| `{446fc874}` 扬声器 | USB Audio Device 1B3F:2008 | USBAUDIO.sys | 48000 | 16 |
+| VoiceMeeter VAIO / AUX | | vbaudio_vm*64_win10.sys | 192000 | 16/24 |
+| `{7826926d}` | NVIDIA HDMI | nvhda64v.sys | 48000 | 16/24 |
+
+上限**因驱动而异**（48k / 192k / 384k 三档并存），因此是各驱动自身的限制，不是音频引擎的全局封顶。
+
+两台 USB DAC 在**任何**写法下均拒绝：IEEE float（EXTENSIBLE 与非 EXTENSIBLE）、8-bit、1-bit。1-bit 与 8-bit 用 `WAVE_FORMAT_EXTENSIBLE` + PCM 子格式（`DsdDeviceOut` 的实际写法）复测，同样被拒。
+
+#### 125.4 DSD 在本机 WASAPI 上不可达
+
+DSD64 的最低要求是 2822400 Hz（DSD256 为 11289600 Hz），高于两台 DAC 的 384000 Hz 上限。已排除的绕过手段，全部实测无效：
+
+- 周期与缓冲区独立扫描：周期取 `GetDevicePeriod` 的 1×/2×/4× 及帧栅格对齐值，缓冲取 1×/2×/3×/10× 周期 —— 705.6 kHz 以上无一打开。
+- `IAudioClient2::SetClientProperties` 四种组合：不设 / `RAW(0x1)` / `MATCH_FORMAT(0x2)` / `RAW|MATCH(0x3)` —— 无一改变结果。
+- DoP（24-bit 容器承载 DSD）同样受速率上限约束，不可行。
+
+FiiO 驱动 INF（`oem164.inf`）的 `_AddReg_N` 各型号段全为空，速率表不在 INF 内，不存在可调项。
+
+#### 125.5 新发现：本机 WASAPI 数据通路缺失（成因未定）
+
+`IMMDevice::Activate(IAudioClient)` 成功，且返回的客户端：
+
+```
+GetMixFormat / GetDevicePeriod / Initialize / GetBufferSize / Start   全部 S_OK
+QueryInterface(IAudioRenderClient)                                    0x80004002 E_NOINTERFACE
+QueryInterface(IAudioCaptureClient)                                   0x80004002 E_NOINTERFACE
+```
+
+六个渲染端点与三个采集端点（含麦克风）**全部**如此。即：控制面正常，**数据面不存在**。本项目需要的两件事——向声卡输出、向声卡回环采集——都在数据面上，因此当前一律无法进行。
+
+已逐项排除，均为实测：
+
+| 假设 | 排除方式 | 结果 |
+|---|---|---|
+| 接口 GUID 传错 | 打印 `__uuidof` 实值比对 | 三个 GUID 与公开值逐字相同 |
+| QI 时机错误 | Initialize 前后、Start 前后各测一次 | 四次全部 E_NOINTERFACE |
+| 共享模式不给数据面 | 改用 EXCLUSIVE Initialize（48k/2/16）后 QI | 仍 E_NOINTERFACE |
+| 进程权限不足 | 管理员身份重跑（脚本确认 `is admin: True`） | 仍 E_NOINTERFACE |
+| 父进程/作业对象限制 | 改由 Explorer 启动 | 仍 E_NOINTERFACE |
+| 音频服务卡死 | 停掉并重启 `Audiosrv` + `AudioEndpointBuilder` | 服务正常重启，仍 E_NOINTERFACE |
+| 设备层故障 | PnP `problem=0`，系统事件日志无音频错误 | 未排除设备层以外的引擎层问题 |
+| 会话不对 | 进程与 dwm / explorer 同为 session 1 | 排除 |
+
+主程序 `flac2dsf.exe --dsf-play` 因此停在 `QueryInterface(IAudioCaptureClient) 0x80004002`，与真 SDK 参考程序结果一致。
+
+**成因未定，不得据此下结论。** 已知的下一步（均需用户同意，且很可能需要重启）：重启系统；逐个禁用近期装卸过的音频驱动（FiiO 6.16、Shanling 5.20、BvoHdUAC）后复测；清除 `MMDevices` 注册表键让其重新枚举。
