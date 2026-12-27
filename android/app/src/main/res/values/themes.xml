@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.AllToDSD" parent="Theme.AppCompat.Light.NoActionBar">
+        <item name="colorPrimary">#E88CAE</item>
+        <item name="colorPrimaryDark">#D47397</item>
+        <item name="colorAccent">#E88CAE</item>
+        <item name="android:windowBackground">#FFF9FB</item>
+        <item name="android:statusBarColor">#FFF9FB</item>
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
+</resources>

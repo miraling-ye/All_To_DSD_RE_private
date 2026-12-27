@@ -1,0 +1,11 @@
+build/
+out/
+bench_*
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+*.apk
+*.exe
+*.dsf
+__pycache__/

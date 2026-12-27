@@ -15,6 +15,8 @@
 #include <functional>
 #include <string>
 
+#include "hw_accel.h"
+
 struct Options {
     int    L   = 256;                 // DSD256 is the default output rate              // DSD multiplier: 64 / 128 / 256 / 512
     int    shaperOrder = 4;     // NTF order (number of error taps), 1..8
@@ -85,6 +87,8 @@ struct Options {
     bool   dataSizeHeader = true;  // data chunk size includes its 12-byte header
     bool   planarBlocks = false;   // per-channel blocks stored channel by channel
     bool   forceStereo = false;    // duplicate a mono source into both channels
+    HwMode hwMode = HwMode::Auto;  // hardware acceleration mode: auto / gpu / cpu / off
+    int    threads = 0;            // worker threads (0 = auto)
     std::string in, out;
 };
 
@@ -92,6 +96,8 @@ struct Result {
     bool     ok = false;
     std::string err;
     double   seconds = 0.0;
+    double   elapsedSec = 0.0;  // wall-clock conversion time
+    std::string hwBackend;      // active hardware acceleration description
     uint32_t inRate = 0;        // source rate
     uint32_t pcmRate = 0;       // rate actually fed to the interpolator
     uint32_t dsdRate = 0;

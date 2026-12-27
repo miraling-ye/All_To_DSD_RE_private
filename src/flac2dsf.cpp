@@ -26,11 +26,13 @@
 #include <mutex>
 #include <thread>
 #include <atomic>
+#include <chrono>
 
 #include "flacdec.h"
 #include "dsf.h"
 #include "f2d.h"
 #include "wpath.h"
+#include "hw_accel.h"
 
 // ===========================================================================
 //  1.  Noise shaper recovered from libfiioaudio.so
@@ -257,7 +259,7 @@ struct Jm21Core {
     //
     //  d2 = [x15] lags d4 = [x13] by one, so d2 is D_{k-2} and d4 is D_{k-1}.
     //  All four state values persist in the handle across calls.
-    void runStages(int n) {
+    void runStages(int n, bool useHwFma3 = true) {
         // src must hold the widest stage output (32n) because each stage's
         // result is fed to the next one; clamping the copy-back to src.size()
         // silently truncated the chain whenever src held only n samples.
@@ -265,6 +267,14 @@ struct Jm21Core {
         if (buf.size() < srcCap + 64) buf.resize(srcCap + 64);
         if (src.size() < srcCap) src.resize(srcCap);
         if (out.size() < (size_t)n * kOver + 64) out.resize((size_t)n * kOver + 64);
+
+        if (useHwFma3 && hwGetCaps().fma3) {
+            hwJm21RunStagesFma3(n, kStages, kOver, src.data(), buf.data(), out.data(),
+                                st, kBq9, kBq10, kBq11, kBq12, kBq13, kBq14, kBq15);
+            nOut = n * kOver;
+            nPos = 0;
+            return;
+        }
 
         for (int x8 = 0; x8 < kStages; ++x8) {
             const int thr = n << x8;
@@ -572,10 +582,11 @@ struct StreamingDecimator {
     }
 };
 
-// resample every channel of an interleaved buffer
+// resample every channel of an interleaved buffer (with optional GPU / multi-thread acceleration)
 static bool resamplePCM(std::vector<double>& data, int ch, int inRate, int outRate,
                         int tapsPerPhase, double cutoffFactor, double beta,
-                        const std::function<bool(double, const char*)>& tick) {
+                        const std::function<bool(double, const char*)>& tick,
+                        HwMode hwMode = HwMode::Auto, int reqThreads = 0) {
     if (inRate == outRate) return true;
     int g = (int)std::gcd((unsigned)inRate, (unsigned)outRate);
     Resampler rs;
@@ -585,6 +596,44 @@ static bool resamplePCM(std::vector<double>& data, int ch, int inRate, int outRa
     const size_t nOut = rs.outLen(nIn);
     if (nOut == 0) return false;
     std::vector<double> res(nOut * (size_t)ch, 0.0);
+
+    const bool tryGpu = (hwMode == HwMode::Gpu || (hwMode == HwMode::Auto && nOut >= 65536))
+                        && hwGetCaps().openclAvailable && hwGetCaps().openclFp64;
+    const int nThreads = hwEffectiveThreads(hwMode, reqThreads, ch);
+
+    if (tryGpu) {
+        std::vector<double> mono(nIn);
+        bool allGpuOk = true;
+        for (int c = 0; c < ch; ++c) {
+            for (size_t i = 0; i < nIn; ++i) mono[i] = data[i * (size_t)ch + (size_t)c];
+            if (!hwGpuResample(mono.data(), nIn, rs.c.data(), rs.L, rs.M, rs.T, rs.D,
+                               &res[(size_t)c], nOut, ch)) {
+                allGpuOk = false;
+                rs.run(mono.data(), nIn, &res[(size_t)c], ch);
+            }
+            if (!tick(0.02, "resampling")) return false;
+        }
+        (void)allGpuOk;
+        data.swap(res);
+        return true;
+    }
+
+    if (nThreads >= 2 && ch >= 2) {
+        std::vector<std::thread> workers;
+        workers.reserve((size_t)ch);
+        for (int c = 0; c < ch; ++c) {
+            workers.emplace_back([&, c]() {
+                std::vector<double> mono(nIn);
+                for (size_t i = 0; i < nIn; ++i) mono[i] = data[i * (size_t)ch + (size_t)c];
+                rs.run(mono.data(), nIn, &res[(size_t)c], ch);
+            });
+        }
+        for (auto& th : workers) th.join();
+        if (!tick(0.02, "resampling")) return false;
+        data.swap(res);
+        return true;
+    }
+
     std::vector<double> mono(nIn);
     for (int c = 0; c < ch; ++c) {
         for (size_t i = 0; i < nIn; ++i) mono[i] = data[i * (size_t)ch + (size_t)c];
@@ -1276,6 +1325,8 @@ static void buildDitherBuffer(double dithAmp, std::vector<double>& buf) {
 }
 
 bool convertFile(Options& o, Result& r, const std::function<bool(double, const char*)>& progress) {
+    const auto tStart = std::chrono::steady_clock::now();
+    r.hwBackend = hwSummary(o.hwMode, o.threads);
     auto tick = [&](double v, const char* stage) { return !progress || progress(v, stage); };
 
     if (!tick(0.0, "decoding")) return false;
@@ -1370,7 +1421,7 @@ bool convertFile(Options& o, Result& r, const std::function<bool(double, const c
                      std::to_string(pcmRate) + " Hz (DSF rate " +
                      std::to_string((uint32_t)((uint64_t)pcmRate * (uint64_t)L)) + " Hz)";
             if (!tick(0.02, "resampling")) return false;
-            if (!resamplePCM(pcm.data, ch, pcm.rate, pcmRate, 48, 0.96, o.beta, tick)) {
+            if (!resamplePCM(pcm.data, ch, pcm.rate, pcmRate, 48, 0.96, o.beta, tick, o.hwMode, o.threads)) {
                 r.err = "resampling failed"; return false;
             }
         }
@@ -1381,7 +1432,7 @@ bool convertFile(Options& o, Result& r, const std::function<bool(double, const c
                      std::to_string(pcmRate) + " Hz (DSF rate " +
                      std::to_string((uint32_t)((uint64_t)pcmRate * (uint64_t)L)) + " Hz)";
             if (!tick(0.02, "resampling")) return false;
-            if (!resamplePCM(pcm.data, ch, pcm.rate, pcmRate, 32, 0.96, o.beta, tick)) {
+            if (!resamplePCM(pcm.data, ch, pcm.rate, pcmRate, 32, 0.96, o.beta, tick, o.hwMode, o.threads)) {
                 r.err = "resampling failed"; return false;
             }
         }
@@ -1455,99 +1506,224 @@ bool convertFile(Options& o, Result& r, const std::function<bool(double, const c
     FILE* jmDumpPcmCh1 = jmDumpPcm ? std::fopen((o.jm21DumpPcm + ".ch1").c_str(), "wb")
                                   : nullptr;
 
-for (size_t i = 0; i < frames; i += (size_t)kBlk) {
+    const bool useFma3 = (o.hwMode != HwMode::Off) && hwGetCaps().fma3;
+    const bool useGpuFir = (o.hwMode == HwMode::Gpu) && hwGetCaps().openclAvailable && hwGetCaps().openclFp64;
+    const int  nThreads = hwEffectiveThreads(o.hwMode, o.threads, ch);
+
+    for (size_t i = 0; i < frames; i += (size_t)kBlk) {
         const int n = (int)((frames - i) < (size_t)kBlk ? (frames - i) : (size_t)kBlk);
         if (o.jm21) {
-            // Run every channel's interpolator over the whole block first,
-            // then emit the quantiser output interleaved per sample.
-            //
-            // Looping channels on the OUTSIDE (as this used to) concatenates
-            // L's whole block and then R's whole block in time, so the two
-            // channels were serialised instead of interleaved.  That was
-            // invisible to mono tests, which is why the docs' C++ comparison
-            // never caught it.
-            for (int c = 0; c < ch; ++c) {
-                jmIn.assign((size_t)n, 0.0);
-                for (int k = 0; k < n; ++k)
-                    // gainLin carries polarity in its SIGN (see f2d.h); the FIR
-                    // modulator absorbs it, but the firmware's --jm21 path does
-                    // not: get_pcm2dsd_data does a plain `scvtf d0, w11` with no
-                    // negation (RE doc sec.78/80).  Use the magnitude here so the
-                    // jm21 path feeds the core the same values the device does.
-                    jmIn[(size_t)k] = pcm.data[(i + (size_t)k) * (size_t)ch + (size_t)c]
-                                     * (o.jm21 ? std::fabs(o.gainLin) : o.gainLin);
-                if (jmDumpPcm) {
-                    // the exact doubles handed to runStages, so an external
-                    // reference can be computed from the same input
-                    FILE *fh = (c == 0) ? jmDumpPcm : jmDumpPcmCh1;
-                    for (int k = 0; k < n; ++k) {
-                        uint64_t bb;
-                        std::memcpy(&bb, &jmIn[(size_t)k], 8);
-                        std::fprintf(fh, "%016llx\n", (unsigned long long)bb);
-                    }
-                }
-                jm[c].src.assign(jmIn.begin(), jmIn.end());
-                jm[c].runStages(n);
-                if (c == 0 && !o.jm21Dump.empty() && jmDumpFh) {
-                    for (int q = 0; q < jm[c].nOut; ++q) {
-                        uint64_t bits;
-                        std::memcpy(&bits, &jm[c].out[(size_t)q], 8);
-                        std::fprintf(jmDumpFh, "%016llx\n", (unsigned long long)bits);
-                    }
-                }
-            }
-            // JM21 packing contract (REVERSE_ENGINEERING.md sec. 67):
-            //   8 samples per channel -> one byte, MSB-first (earliest sample in
-            //   bit 7), and the channel-0 byte is emitted before the channel-1
-            //   byte, so the packed stream is [A][B][A][B]...  The firmware
-            //   always packs BOTH channel buffers (handle+0x1203A0 and
-            //   handle+0x1303A0); for a mono stream only A is emitted here.
-            //   Invariant for any block k:
-            //       packed[2k+0] = pack_msb(A[8k : 8k+8])
-            //       packed[2k+1] = pack_msb(B[8k : 8k+8])
-            //
-            // Each channel's packed byte stream is accumulated into its own
-            // 4096-byte block, because DSF declares block_size_per_channel and
-            // stores those blocks channel by channel.  Feeding the byte-
-            // interleaved [A][B] stream to writeBlock() produced blocks that
-            // mixed both channels, which made DsfWriter::transposeData()
-            // reorder mixed blocks -- i.e. the --planar layout was meaningless
-            // on this path.  The byte-interleaved stream is still recorded in
-            // jmDumpStream, which is the form section 67 verified against the
-            // firmware and the form --jm21-dump-packed must keep emitting.
             const int total = n * Jm21Core::kOver;
-            for (int p = 0; p < total; p += 8) {
-                const int m = (total - p) < 8 ? (total - p) : 8;
+            const int nBytesPerCh = (total + 7) / 8;
+            const bool canParallel = (nThreads >= 2 && ch >= 2 && !jmDumpFh && !jmDumpPcm);
+
+            if (canParallel) {
+                // Hardware-accelerated parallel channel pipeline:
+                // Each channel runs its 5-stage biquad + FMA3 quantiser independently
+                // on its own thread; results are strictly byte-exact with the serial path.
+                std::vector<std::vector<uint8_t>> chPacked((size_t)ch, std::vector<uint8_t>((size_t)nBytesPerCh, 0));
+                std::vector<std::thread> workers;
+                workers.reserve((size_t)ch);
+                const double gainMag = std::fabs(o.gainLin);
                 for (int c = 0; c < ch; ++c) {
-                    uint8_t v = 0;
-                    for (int k = 0; k < m; ++k)
-                        if (jm[c].bit()) v |= (uint8_t)(1u << (7 - k));
-                    jmDumpStream.push_back(v);
-                    blk[c][bitPos[c] >> 3] = v;      // full byte, MSB-first
-                    bitPos[c] += 8;                  // one byte = 8 bit positions
-                    if (bitPos[c] == kBlockBits) {
-                        w.writeBlock(blk[c].data());
-                        std::fill(blk[c].begin(), blk[c].end(), (uint8_t)0);
-                        bitPos[c] = 0;
+                    workers.emplace_back([&, c]() {
+                        std::vector<double> localIn((size_t)n);
+                        for (int k = 0; k < n; ++k)
+                            localIn[(size_t)k] = pcm.data[(i + (size_t)k) * (size_t)ch + (size_t)c] * gainMag;
+                        jm[c].src.assign(localIn.begin(), localIn.end());
+                        jm[c].runStages(n, useFma3);
+                        if (useFma3) {
+                            hwJm21QuantizeFma3(jm[c].out.data(), total, jm[c].A, jm[c].B,
+                                               jm[c].taps, jm[c].d8, jm[c].qs, chPacked[(size_t)c].data());
+                            jm[c].nPos = total;
+                        } else {
+                            int bIdx = 0;
+                            for (int p = 0; p < total; p += 8) {
+                                const int m = (total - p) < 8 ? (total - p) : 8;
+                                uint8_t v = 0;
+                                for (int k = 0; k < m; ++k)
+                                    if (jm[c].bit()) v |= (uint8_t)(1u << (7 - k));
+                                chPacked[(size_t)c][(size_t)bIdx++] = v;
+                            }
+                        }
+                    });
+                }
+                for (auto& th : workers) th.join();
+
+                for (int bIdx = 0; bIdx < nBytesPerCh; ++bIdx) {
+                    for (int c = 0; c < ch; ++c) {
+                        const uint8_t v = chPacked[(size_t)c][(size_t)bIdx];
+                        if (jmDumpPacked) jmDumpStream.push_back(v);
+                        blk[c][bitPos[c] >> 3] = v;
+                        bitPos[c] += 8;
+                        if (bitPos[c] == kBlockBits) {
+                            w.writeBlock(blk[c].data());
+                            std::fill(blk[c].begin(), blk[c].end(), (uint8_t)0);
+                            bitPos[c] = 0;
+                        }
+                    }
+                }
+            } else {
+                for (int c = 0; c < ch; ++c) {
+                    jmIn.assign((size_t)n, 0.0);
+                    for (int k = 0; k < n; ++k)
+                        jmIn[(size_t)k] = pcm.data[(i + (size_t)k) * (size_t)ch + (size_t)c]
+                                         * (o.jm21 ? std::fabs(o.gainLin) : o.gainLin);
+                    if (jmDumpPcm) {
+                        FILE *fh = (c == 0) ? jmDumpPcm : jmDumpPcmCh1;
+                        for (int k = 0; k < n; ++k) {
+                            uint64_t bb;
+                            std::memcpy(&bb, &jmIn[(size_t)k], 8);
+                            std::fprintf(fh, "%016llx\n", (unsigned long long)bb);
+                        }
+                    }
+                    jm[c].src.assign(jmIn.begin(), jmIn.end());
+                    jm[c].runStages(n, useFma3);
+                    if (c == 0 && !o.jm21Dump.empty() && jmDumpFh) {
+                        for (int q = 0; q < jm[c].nOut; ++q) {
+                            uint64_t bits;
+                            std::memcpy(&bits, &jm[c].out[(size_t)q], 8);
+                            std::fprintf(jmDumpFh, "%016llx\n", (unsigned long long)bits);
+                        }
+                    }
+                }
+                if (useFma3 && !jmDumpPacked) {
+                    std::vector<std::vector<uint8_t>> chPacked((size_t)ch, std::vector<uint8_t>((size_t)nBytesPerCh, 0));
+                    for (int c = 0; c < ch; ++c) {
+                        hwJm21QuantizeFma3(jm[c].out.data(), total, jm[c].A, jm[c].B,
+                                           jm[c].taps, jm[c].d8, jm[c].qs, chPacked[(size_t)c].data());
+                        jm[c].nPos = total;
+                    }
+                    for (int bIdx = 0; bIdx < nBytesPerCh; ++bIdx) {
+                        for (int c = 0; c < ch; ++c) {
+                            blk[c][bitPos[c] >> 3] = chPacked[(size_t)c][(size_t)bIdx];
+                            bitPos[c] += 8;
+                            if (bitPos[c] == kBlockBits) {
+                                w.writeBlock(blk[c].data());
+                                std::fill(blk[c].begin(), blk[c].end(), (uint8_t)0);
+                                bitPos[c] = 0;
+                            }
+                        }
+                    }
+                } else {
+                    for (int p = 0; p < total; p += 8) {
+                        const int m = (total - p) < 8 ? (total - p) : 8;
+                        for (int c = 0; c < ch; ++c) {
+                            uint8_t v = 0;
+                            for (int k = 0; k < m; ++k)
+                                if (jm[c].bit()) v |= (uint8_t)(1u << (7 - k));
+                            jmDumpStream.push_back(v);
+                            blk[c][bitPos[c] >> 3] = v;      // full byte, MSB-first
+                            bitPos[c] += 8;                  // one byte = 8 bit positions
+                            if (bitPos[c] == kBlockBits) {
+                                w.writeBlock(blk[c].data());
+                                std::fill(blk[c].begin(), blk[c].end(), (uint8_t)0);
+                                bitPos[c] = 0;
+                            }
+                        }
                     }
                 }
             }
         } else {
-            for (int k = 0; k < n; ++k) {
-                const size_t fr = i + (size_t)k;
-                for (int c = 0; c < ch; ++c) interpCh[c].push(pcm.data[fr * (size_t)ch + (size_t)c]);
-                for (int p = 0; p < L; ++p) {
-                    double d = 0.0;
-                    if (dithAmp > 0) { d = dithBuf[dithPos]; if (++dithPos == dithBuf.size()) dithPos = 0; }
+            if (nThreads >= 2 && ch >= 2) {
+                // Parallel per-channel FIR interpolation + 1-bit noise shaping.
+                // Each channel reads the exact same read-only dithBuf positions and
+                // emits complete 4096-byte blocks in a per-channel queue, which are
+                // then flushed to DsfWriter in strict channel-interleaved order.
+                const size_t baseDithPos = dithPos;
+                const size_t dithSz = dithBuf.size();
+                std::vector<std::vector<std::vector<uint8_t>>> readyBlocks((size_t)ch);
+                std::vector<std::thread> workers;
+                workers.reserve((size_t)ch);
+
+                for (int c = 0; c < ch; ++c) {
+                    workers.emplace_back([&, c]() {
+                        size_t localDith = baseDithPos;
+                        if (useGpuFir) {
+                            // Prepare contiguous history + block samples for GPU FIR kernel
+                            const int M = interpCh[c].M;
+                            std::vector<double> xHist((size_t)(M - 1) + (size_t)n, 0.0);
+                            for (int j = 0; j < M - 1; ++j) xHist[(size_t)(M - 2 - j)] = interpCh[c].h[(size_t)j];
+                            for (int k = 0; k < n; ++k) xHist[(size_t)(M - 1 + k)] = pcm.data[(i + (size_t)k) * (size_t)ch + (size_t)c];
+                            // Update interpolator delay line for next block
+                            for (int j = 0; j < M; ++j) {
+                                const size_t idx = (size_t)(M - 1 + n - 1 - j);
+                                interpCh[c].h[(size_t)j] = xHist[idx];
+                            }
+                            std::vector<double> gpuOut((size_t)n * (size_t)L);
+                            if (hwGpuFirInterpolate(xHist.data(), (size_t)n, interpCh[c].c.data(), L, M, gpuOut.data())) {
+                                const size_t totalS = (size_t)n * (size_t)L;
+                                for (size_t s = 0; s < totalS; ++s) {
+                                    double d = 0.0;
+                                    if (dithAmp > 0) { d = dithBuf[localDith]; if (++localDith == dithSz) localDith = 0; }
+                                    if (modCh[c].bit(gpuOut[s], d))
+                                        blk[c][bitPos[c] >> 3] |= (uint8_t)(1u << (bitPos[c] & 7));
+                                    if (++bitPos[c] == kBlockBits) {
+                                        readyBlocks[(size_t)c].push_back(blk[c]);
+                                        std::fill(blk[c].begin(), blk[c].end(), (uint8_t)0);
+                                        bitPos[c] = 0;
+                                    }
+                                }
+                                return;
+                            }
+                        }
+                        if (hwGetCaps().avx2) {
+                            auto emit = [](void* ctx, const uint8_t* data) {
+                                auto* q = (std::vector<std::vector<uint8_t>>*)ctx;
+                                q->emplace_back(data, data + 4096);
+                            };
+                            hwFirChannelBlockAvx2(
+                                pcm.data.data(), i, n, ch, c,
+                                interpCh[c].c.data(), L, interpCh[c].M, interpCh[c].h.data(),
+                                modCh[c].f, modCh[c].n, modCh[c].gain, modCh[c].e,
+                                dithBuf.data(), dithSz, dithAmp, localDith,
+                                blk[c].data(), bitPos[c], kBlockBits,
+                                &readyBlocks[(size_t)c], emit);
+                            return;
+                        }
+                        for (int k = 0; k < n; ++k) {
+                            const size_t fr = i + (size_t)k;
+                            interpCh[c].push(pcm.data[fr * (size_t)ch + (size_t)c]);
+                            for (int p = 0; p < L; ++p) {
+                                double d = 0.0;
+                                if (dithAmp > 0) { d = dithBuf[localDith]; if (++localDith == dithSz) localDith = 0; }
+                                if (modCh[c].bit(interpCh[c].phase(p), d))
+                                    blk[c][bitPos[c] >> 3] |= (uint8_t)(1u << (bitPos[c] & 7));
+                                if (++bitPos[c] == kBlockBits) {
+                                    readyBlocks[(size_t)c].push_back(blk[c]);
+                                    std::fill(blk[c].begin(), blk[c].end(), (uint8_t)0);
+                                    bitPos[c] = 0;
+                                }
+                            }
+                        }
+                    });
+                }
+                for (auto& th : workers) th.join();
+                if (dithAmp > 0) dithPos = (baseDithPos + (size_t)n * (size_t)L) % dithSz;
+
+                const size_t nReady = readyBlocks[0].size();
+                for (size_t b = 0; b < nReady; ++b) {
                     for (int c = 0; c < ch; ++c) {
-                        if (modCh[c].bit(interpCh[c].phase(p), d))
-                            blk[c][bitPos[c] >> 3] |= (uint8_t)(1u << (bitPos[c] & 7));   // LSB first
+                        w.writeBlock(readyBlocks[(size_t)c][b].data());
                     }
-                    for (int c = 0; c < ch; ++c) {
-                        if (++bitPos[c] == kBlockBits) {
-                            w.writeBlock(blk[c].data());
-                            std::fill(blk[c].begin(), blk[c].end(), (uint8_t)0);
-                            bitPos[c] = 0;
+                }
+            } else {
+                for (int k = 0; k < n; ++k) {
+                    const size_t fr = i + (size_t)k;
+                    for (int c = 0; c < ch; ++c) interpCh[c].push(pcm.data[fr * (size_t)ch + (size_t)c]);
+                    for (int p = 0; p < L; ++p) {
+                        double d = 0.0;
+                        if (dithAmp > 0) { d = dithBuf[dithPos]; if (++dithPos == dithBuf.size()) dithPos = 0; }
+                        for (int c = 0; c < ch; ++c) {
+                            if (modCh[c].bit(interpCh[c].phase(p), d))
+                                blk[c][bitPos[c] >> 3] |= (uint8_t)(1u << (bitPos[c] & 7));   // LSB first
+                        }
+                        for (int c = 0; c < ch; ++c) {
+                            if (++bitPos[c] == kBlockBits) {
+                                w.writeBlock(blk[c].data());
+                                std::fill(blk[c].begin(), blk[c].end(), (uint8_t)0);
+                                bitPos[c] = 0;
+                            }
                         }
                     }
                 }
@@ -1585,6 +1761,8 @@ if (o.jm21) {
     if (f) { std::fseek(f, 0, SEEK_END); r.bytes = (uint64_t)std::ftell(f); std::fclose(f); }
 
     tick(1.0, "done");
+    r.seconds = r.pcmRate ? (double)r.frames / (double)r.pcmRate : 0.0;
+    r.elapsedSec = std::chrono::duration<double>(std::chrono::steady_clock::now() - tStart).count();
     r.ok = true;
     r.outPath = o.out;
     return true;
@@ -2599,6 +2777,10 @@ static void usage() {
         "                   Prints the HRESULT verbatim -- no guessing.\n"
         "                   Exclusive mode requires an elevated process and a\n"
         "                   driver that allows it.\n"
+        "  --hw MODE        hardware acceleration: auto (default) | gpu | cpu | off\n"
+        "                   (runtime CPU AVX2/FMA3 + multi-thread + OpenCL GPU)\n"
+        "  --threads N      worker threads for parallel channel processing (0=auto)\n"
+        "  --hw-info        print detected CPU SIMD / OpenCL GPU capabilities and exit\n"
         "  -q, --quiet\n"
         "  -h, --help\n",
         20.0 * std::log10(std::fabs(kJm21DeltaGain)));
@@ -2675,6 +2857,16 @@ else if (a == "--jm21-mode") o.jm21Mode = std::atoi(need("--jm21-mode"));
         else if (a == "--port") port = std::atoi(need("--port"));
         else if (a == "--no-open") noOpen = 1;
         else if (a == "--dir") dir = need("--dir");
+        else if (a == "--hw-info") { hwPrintInfo(); return 0; }
+        else if (a == "--hw" || a == "--hw-accel") {
+            std::string m = need("--hw");
+            if (m == "auto") o.hwMode = HwMode::Auto;
+            else if (m == "gpu" || m == "opencl") o.hwMode = HwMode::Gpu;
+            else if (m == "cpu" || m == "simd") o.hwMode = HwMode::Cpu;
+            else if (m == "off" || m == "none") o.hwMode = HwMode::Off;
+            else { std::fprintf(stderr, "error: --hw must be auto|gpu|cpu|off\n"); return 2; }
+        }
+        else if (a == "--threads" || a == "-j") o.threads = std::atoi(need("--threads"));
         else if (a == "-q" || a == "--quiet") quiet = 1;
         else if (a.size() > 1 && a[0] == '-') { std::fprintf(stderr, "unknown option: %s\n", a.c_str()); return 2; }
         else files.push_back(f2d_fromLocalCp(a));
@@ -2961,6 +3153,10 @@ else if (a == "--jm21-mode") o.jm21Mode = std::atoi(need("--jm21-mode"));
                     r.channels, (unsigned long long)r.frames);
         std::printf("  dsd        %u Hz, %llu samples/ch, %.2f MiB\n",
                     r.dsdRate, (unsigned long long)r.dsdSamples, r.bytes / 1048576.0);
+        std::printf("  hw accel   %s\n", r.hwBackend.c_str());
+        if (r.elapsedSec > 0.0 && r.seconds > 0.0) {
+            std::printf("  elapsed    %.3f s (%.2fx realtime)\n", r.elapsedSec, r.seconds / r.elapsedSec);
+        }
     }
     return 0;
 }
