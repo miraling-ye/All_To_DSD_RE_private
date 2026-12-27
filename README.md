@@ -65,10 +65,12 @@ flac2dsf.exe [options] <in.flac|in.wav> [out.dsf]
 
 ### 4. Android 手机版说明（`android/`）
 
-- **全离线本机流式运行**：采用全流式解码 + 环形缓冲多相重采样架构（峰值内存 < 35 MB，长曲无损转 DSD256/512 不崩溃），支持手机本地 **FLAC / WAV / MP3 / M4A / AAC / OGG**；
-- **完整双引擎与默认推荐**：内置 **JM21 真实路径**（5 级双二阶 + 8/6/4 抽头量化器）与 **通用 FIR 路径**，默认推荐 **DSD256 (11.2 MHz)**（DSD64 底噪较高，不推荐）；
-- **移动端硬件加速**：利用 Android ART 在 ARM64 上的寄存器展开硬件 `Math.fma`（原生 `fmadd` 指令）与多核协程声道并行，实测荣耀 Magic4 真机转 DSD256 可达 **2.6× 实时**；
-- **便捷导出**：自动保存至手机公共目录 `Download/AllToDSD/`，并支持一键分享或直接调用第三方 DSD 播放器打开。
+- **实时全局音频接管 + 外置解码器 Native DSD 直出**：
+  - 基于 Android 10+ `MediaProjection` + `AudioPlaybackCapture` 实时接管其他音乐 App（如网易云音乐、QQ 音乐、B 站、本地播放器等）的音频输出；
+  - 内置原生 C++ ARM64 `liballtodsd_native.so` 实时 DSP 引擎（原生单条 `fmadd` 硬件指令 + 左右声道双线程并行 + 流式多相重采样）；
+  - 通过 Android USB Host API + Linux `usbdevfs` 异步等时传输（Isochronous URB）独占接管外置 USB DAC（小尾巴/便携耳放），支持 **Native DSD (`DSD_U32_BE` / `DSD_U32_LE`)** 与 **DoP v1.1**，内置一键 DAC UAC2 描述符探测诊断；
+- **全离线本机流式转 DSF**：支持将手机本地 **FLAC / WAV / MP3 / M4A / AAC / OGG** 离线转为标准 `.dsf`（峰值内存 < 35 MB，自动导出至 `Download/AllToDSD/`）；
+- **默认推荐 DSD256**：默认选中 **DSD256 (11.2 MHz)**（DSD64 底噪较高，不推荐），实测荣耀 Magic4 真机离线转 DSD256 可达 **2.6× 实时**。
 
 </details>
 

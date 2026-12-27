@@ -1,0 +1,5 @@
+# ninja log v5
+3	1626	8200683091700000	CMakeFiles/alltodsd_native.dir/native_bridge.cpp.o	5ebe7e4ec23b0641
+2	1721	8200683091700000	CMakeFiles/alltodsd_native.dir/realtime_dsp.cpp.o	515fad32754edd78
+1	2058	8200683091700000	CMakeFiles/alltodsd_native.dir/uac2_usb_dsd.cpp.o	474c0e269609dd0d
+2058	2185	8200683112900000	D:/Dev/ÏîÄ¿/All_To_DSD_RE_private/android/app/build/intermediates/cxx/RelWithDebInfo/6z5l361m/obj/arm64-v8a/liballtodsd_native.so	f56578fd350bb374
