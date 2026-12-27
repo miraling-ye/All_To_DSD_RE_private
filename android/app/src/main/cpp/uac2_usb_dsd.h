@@ -90,9 +90,12 @@ private:
     // Circular byte buffer holding ready-to-transmit USB wire frames
     mutable std::mutex ringMu_;
     std::vector<uint8_t> ring_;
+    std::vector<uint8_t> wireTmp_;    // pre-allocated scratch buffer (zero malloc per push)
     size_t rHead_ = 0;
     size_t rTail_ = 0;
     size_t rCount_ = 0;
+    size_t prebufTarget_ = 0;
+    bool primed_ = false;
 };
 
 #endif // ALLTODSD_UAC2_USB_DSD_H

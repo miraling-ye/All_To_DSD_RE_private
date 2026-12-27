@@ -6,6 +6,7 @@
 #include <linux/usbdevice_fs.h>
 #include <sstream>
 #include <sys/ioctl.h>
+#include <sys/resource.h>
 #include <unistd.h>
 
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, "AllToDSD-USB", __VA_ARGS__)
@@ -284,11 +285,14 @@ bool UsbNativeDsdOut::start(
         LOGW("Clock SET_CUR returned error for %u Hz (some DACs auto-lock; continuing)", usbSlotRateHz_);
     }
 
-    // 3. Initialize 2 MiB wire ring buffer
+    // 3. Initialize 4 MiB wire ring buffer + 120 ms pre-buffering threshold
     {
         std::lock_guard<std::mutex> lk(ringMu_);
-        ring_.assign(2u << 20, 0x69);
+        ring_.assign(4u << 20, 0x69);
         rHead_ = rTail_ = rCount_ = 0;
+        const size_t bytesPerSec = (size_t)usbSlotRateHz_ * (size_t)bytesPerFrame_;
+        prebufTarget_ = std::min((size_t)(1u << 20), std::max<size_t>(65536u, (bytesPerSec * 120u) / 1000u));
+        primed_ = false;
     }
 
     bytesSent_.store(0);
@@ -312,36 +316,50 @@ bool UsbNativeDsdOut::start(
 void UsbNativeDsdOut::pushDsd(const uint8_t* left, const uint8_t* right, size_t bytesPerCh) {
     if (!running_.load() || !left || !right || bytesPerCh == 0) return;
 
-    std::vector<uint8_t> wire;
+    wireTmp_.clear();
     if (wireFmt_ == UsbDsdWireFormat::NativeU32BE || wireFmt_ == UsbDsdWireFormat::NativeU32LE) {
-        // Pack 4 DSD bytes per channel into 32-bit Native DSD slot: [L0..L3][R0..R3]
         const size_t groups = bytesPerCh / 4;
-        wire.resize(groups * 8);
+        wireTmp_.resize(groups * 8);
         const bool isBE = (wireFmt_ == UsbDsdWireFormat::NativeU32BE);
-        for (size_t g = 0; g < groups; ++g) {
-            const uint8_t* lp = left + g * 4;
-            const uint8_t* rp = right + g * 4;
-            uint8_t* dst = wire.data() + g * 8;
-            uint8_t lb[4], rb[4];
-            for (int k = 0; k < 4; ++k) {
-                lb[k] = inputMsbFirst_ ? lp[k] : bitrev8(lp[k]);
-                rb[k] = inputMsbFirst_ ? rp[k] : bitrev8(rp[k]);
-            }
+        uint8_t* __restrict dstAll = wireTmp_.data();
+        if (inputMsbFirst_) {
             if (isBE) {
-                // DSD_U32_BE: MSB byte first in 32-bit word (earliest bits first)
-                dst[0] = lb[3]; dst[1] = lb[2]; dst[2] = lb[1]; dst[3] = lb[0];
-                dst[4] = rb[3]; dst[5] = rb[2]; dst[6] = rb[1]; dst[7] = rb[0];
+                for (size_t g = 0; g < groups; ++g) {
+                    const uint8_t* lp = left + (g << 2);
+                    const uint8_t* rp = right + (g << 2);
+                    uint8_t* dst = dstAll + (g << 3);
+                    dst[0] = lp[3]; dst[1] = lp[2]; dst[2] = lp[1]; dst[3] = lp[0];
+                    dst[4] = rp[3]; dst[5] = rp[2]; dst[6] = rp[1]; dst[7] = rp[0];
+                }
             } else {
-                // DSD_U32_LE
-                dst[0] = lb[0]; dst[1] = lb[1]; dst[2] = lb[2]; dst[3] = lb[3];
-                dst[4] = rb[0]; dst[5] = rb[1]; dst[6] = rb[2]; dst[7] = rb[3];
+                for (size_t g = 0; g < groups; ++g) {
+                    const uint8_t* lp = left + (g << 2);
+                    const uint8_t* rp = right + (g << 2);
+                    uint8_t* dst = dstAll + (g << 3);
+                    std::memcpy(dst, lp, 4);
+                    std::memcpy(dst + 4, rp, 4);
+                }
+            }
+        } else {
+            for (size_t g = 0; g < groups; ++g) {
+                const uint8_t* lp = left + (g << 2);
+                const uint8_t* rp = right + (g << 2);
+                uint8_t* dst = dstAll + (g << 3);
+                uint8_t lb[4] = { bitrev8(lp[0]), bitrev8(lp[1]), bitrev8(lp[2]), bitrev8(lp[3]) };
+                uint8_t rb[4] = { bitrev8(rp[0]), bitrev8(rp[1]), bitrev8(rp[2]), bitrev8(rp[3]) };
+                if (isBE) {
+                    dst[0] = lb[3]; dst[1] = lb[2]; dst[2] = lb[1]; dst[3] = lb[0];
+                    dst[4] = rb[3]; dst[5] = rb[2]; dst[6] = rb[1]; dst[7] = rb[0];
+                } else {
+                    std::memcpy(dst, lb, 4);
+                    std::memcpy(dst + 4, rb, 4);
+                }
             }
         }
     } else {
-        // DoP v1.1: 2 DSD bytes per channel + 0x05/0xFA marker into 32-bit/24-bit PCM slot
         const size_t groups = bytesPerCh / 2;
         const int sb = activeAlt_.subslotBytes;
-        wire.resize(groups * 2 * (size_t)sb, 0);
+        wireTmp_.resize(groups * 2 * (size_t)sb, 0);
         for (size_t g = 0; g < groups; ++g) {
             const uint8_t mk = dopMarker_;
             dopMarker_ = (dopMarker_ == 0x05) ? 0xFA : 0x05;
@@ -349,7 +367,7 @@ void UsbNativeDsdOut::pushDsd(const uint8_t* left, const uint8_t* right, size_t 
             uint8_t l1 = inputMsbFirst_ ? left[g * 2 + 1] : bitrev8(left[g * 2 + 1]);
             uint8_t r0 = inputMsbFirst_ ? right[g * 2]     : bitrev8(right[g * 2]);
             uint8_t r1 = inputMsbFirst_ ? right[g * 2 + 1] : bitrev8(right[g * 2 + 1]);
-            uint8_t* dst = wire.data() + g * 2 * (size_t)sb;
+            uint8_t* dst = wireTmp_.data() + g * 2 * (size_t)sb;
             if (sb == 4) {
                 dst[0] = 0x00; dst[1] = l1; dst[2] = l0; dst[3] = mk;
                 dst[4] = 0x00; dst[5] = r1; dst[6] = r0; dst[7] = mk;
@@ -360,18 +378,36 @@ void UsbNativeDsdOut::pushDsd(const uint8_t* left, const uint8_t* right, size_t 
         }
     }
 
-    if (wire.empty()) return;
+    const size_t n = wireTmp_.size();
+    if (n == 0) return;
+
+    // Fast two-segment memcpy under lock (< 2 us!) instead of byte-by-byte loop
     std::lock_guard<std::mutex> lk(ringMu_);
     const size_t cap = ring_.size();
-    for (uint8_t b : wire) {
-        if (rCount_ == cap) {
-            // Drop oldest full frame on overflow to keep real-time latency bounded
-            rHead_ = (rHead_ + 1) % cap;
-            --rCount_;
-        }
-        ring_[rTail_] = b;
-        rTail_ = (rTail_ + 1) % cap;
-        ++rCount_;
+    const uint8_t* src = wireTmp_.data();
+    size_t toWrite = n;
+    if (toWrite > cap) {
+        src += (toWrite - cap);
+        toWrite = cap;
+    }
+    const size_t freeSpace = cap - rCount_;
+    if (toWrite > freeSpace) {
+        // Drop oldest whole frames on overflow
+        size_t drop = toWrite - freeSpace;
+        drop = ((drop + (size_t)bytesPerFrame_ - 1) / (size_t)bytesPerFrame_) * (size_t)bytesPerFrame_;
+        if (drop > rCount_) drop = rCount_;
+        rHead_ = (rHead_ + drop) % cap;
+        rCount_ -= drop;
+    }
+    const size_t first = std::min(toWrite, cap - rTail_);
+    std::memcpy(ring_.data() + rTail_, src, first);
+    if (toWrite > first) {
+        std::memcpy(ring_.data(), src + first, toWrite - first);
+    }
+    rTail_ = (rTail_ + toWrite) % cap;
+    rCount_ += toWrite;
+    if (!primed_ && rCount_ >= prebufTarget_) {
+        primed_ = true;
     }
 }
 
@@ -381,13 +417,14 @@ size_t UsbNativeDsdOut::bufferedBytes() const {
 }
 
 void UsbNativeDsdOut::isoLoop() {
-    // High-speed USB 2.0 UAC2 uses 8000 microframes/sec (125 us per packet)
-    // when bInterval == 1; adjust packet rate by bInterval.
+    // Elevate USB ISO thread to urgent real-time audio priority
+    setpriority(PRIO_PROCESS, 0, -19);
+
     const int intervalShift = (activeAlt_.epOutInterval >= 1 && activeAlt_.epOutInterval <= 4)
                             ? (activeAlt_.epOutInterval - 1) : 0;
     const uint32_t pktsPerSec = info_.isUac2 ? (8000u >> intervalShift) : 1000u;
 
-    constexpr int kNumUrbs = 8;
+    constexpr int kNumUrbs = 16;   // 16 in-flight URBs = 16 ms hardware queue for zero jitter
     constexpr int kPktsPerUrb = 8;
     const size_t maxPktBytes = (activeAlt_.epOutMaxPkt > 0) ? (size_t)activeAlt_.epOutMaxPkt : 1024u;
     const size_t urbBufSize = kPktsPerUrb * maxPktBytes;
@@ -421,22 +458,29 @@ void UsbNativeDsdOut::isoLoop() {
         }
         urb->buffer_length = (int)totalBytes;
 
-        // Pull from ring buffer or fill click-free 0x69 DSD silence
+        // Pull from ring buffer once pre-buffer is primed, otherwise emit click-free 0x69 silence
         uint8_t* dst = dataBufs[(size_t)idx].data();
         size_t copied = 0;
         {
             std::lock_guard<std::mutex> lk(ringMu_);
-            const size_t cap = ring_.size();
-            const size_t take = std::min(totalBytes, rCount_);
-            if (take > 0) {
-                const size_t first = std::min(take, cap - rHead_);
-                std::memcpy(dst, ring_.data() + rHead_, first);
-                if (take > first) {
-                    std::memcpy(dst + first, ring_.data(), take - first);
+            if (primed_) {
+                const size_t cap = ring_.size();
+                // Always consume whole frames to keep L/R channel alignment intact!
+                const size_t availAligned = (rCount_ / (size_t)bytesPerFrame_) * (size_t)bytesPerFrame_;
+                const size_t take = std::min(totalBytes, availAligned);
+                if (take > 0) {
+                    const size_t first = std::min(take, cap - rHead_);
+                    std::memcpy(dst, ring_.data() + rHead_, first);
+                    if (take > first) {
+                        std::memcpy(dst + first, ring_.data(), take - first);
+                    }
+                    rHead_ = (rHead_ + take) % cap;
+                    rCount_ -= take;
+                    copied = take;
+                } else {
+                    // Buffer drained completely -> re-prime smoothly instead of rapid stutter
+                    primed_ = false;
                 }
-                rHead_ = (rHead_ + take) % cap;
-                rCount_ -= take;
-                copied = take;
             }
         }
         if (copied < totalBytes) {

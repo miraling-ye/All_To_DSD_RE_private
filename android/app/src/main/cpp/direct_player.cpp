@@ -8,6 +8,7 @@
 #include <cstring>
 #include <sstream>
 #include <sys/mman.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #include <vector>
@@ -274,6 +275,7 @@ void DirectUsbPlayer::playWavLoop(
     const uint8_t* data, size_t size,
     int dsdMult, int jm21Mode, bool useJm21, UsbDsdWireFormat)
 {
+    setpriority(PRIO_PROCESS, 0, -16);
     WavMeta wm = parseWavMeta(data, size);
     RealtimeDsdEngine dsp;
     dsp.init(wm.rate, wm.channels, dsdMult, jm21Mode, useJm21);
@@ -294,7 +296,7 @@ void DirectUsbPlayer::playWavLoop(
             std::this_thread::sleep_for(std::chrono::milliseconds(15));
         }
         // Backpressure: keep ~1 MiB buffered in USB ring (~0.35s @ DSD256)
-        while (running_.load() && usbOut_.bufferedBytes() > (1u << 20)) {
+        while (running_.load() && usbOut_.bufferedBytes() > 2621440u) {
             std::this_thread::sleep_for(std::chrono::milliseconds(8));
         }
         if (!running_.load()) break;
@@ -340,6 +342,7 @@ void DirectUsbPlayer::playFlacLoop(
     const uint8_t* data, size_t size, size_t flacStart,
     int dsdMult, int jm21Mode, bool useJm21, UsbDsdWireFormat)
 {
+    setpriority(PRIO_PROCESS, 0, -16);
     FlacMeta fm = parseFlacMeta(data, size, flacStart);
     RealtimeDsdEngine dsp;
     dsp.init((int)fm.rate, fm.channels, dsdMult, jm21Mode, useJm21);
@@ -438,7 +441,7 @@ void DirectUsbPlayer::playFlacLoop(
         while (running_.load() && paused_.load()) {
             std::this_thread::sleep_for(std::chrono::milliseconds(15));
         }
-        while (running_.load() && usbOut_.bufferedBytes() > (1u << 20)) {
+        while (running_.load() && usbOut_.bufferedBytes() > 2621440u) {
             std::this_thread::sleep_for(std::chrono::milliseconds(8));
         }
         if (!running_.load()) break;

@@ -180,6 +180,15 @@ class MainActivity : AppCompatActivity() {
         }
 
         refreshUsbDac(probe = false)
+
+        if (intent?.getBooleanExtra("run_bench", false) == true) {
+            CoroutineScope(Dispatchers.Default).launch {
+                val r256 = NativeAudioBridge.nativeBenchmarkDsp(256)
+                val r128 = NativeAudioBridge.nativeBenchmarkDsp(128)
+                Log.i(TAG, r256)
+                Log.i(TAG, r128)
+            }
+        }
     }
 
     override fun onResume() {

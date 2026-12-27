@@ -4,13 +4,16 @@
 #include <cmath>
 #include <cstring>
 #include <numeric>
-#include <thread>
+#include <sys/resource.h>
+
+#if defined(__aarch64__)
+#include <arm_neon.h>
+#endif
 
 namespace {
 
 constexpr double kPi = 3.14159265358979323846;
 
-// JM21 5-stage biquad coefficients (exact .rodata values)
 constexpr double kBq9  = -0.34248937610183422;
 constexpr double kBq10 = -0.27017927898059091;
 constexpr double kBq11 =  0.1643776559745414;
@@ -42,7 +45,6 @@ static const double kJmB2[4] = {
     3.1969667828000001, -3.8978846131775038, 2.1403520275566841, -0.44562557171397232
 };
 
-// Native single-rounding hardware FMA (ARM64 fmadd / fallback Dekker split)
 static inline double hwFma(double a, double b, double c) {
 #if defined(__aarch64__)
     double r;
@@ -78,7 +80,7 @@ void RealtimeDsdEngine::StreamResampler::init(int inRate, int outRate, int chann
     int g = (int)std::gcd((unsigned)inRate, (unsigned)outRate);
     L = outRate / g;
     M = inRate / g;
-    T = 32; // power of 2 for bitmask indexing
+    T = 32; // power of 2
     const int N = L * T;
     D = (N - 1) / 2;
     const double fce = std::min(0.96, (double)L / (double)M);
@@ -106,8 +108,12 @@ void RealtimeDsdEngine::StreamResampler::init(int inRate, int outRate, int chann
     ring.assign((size_t)T * 2, 0.0);
 }
 
-void RealtimeDsdEngine::StreamResampler::push(
-    const float* inInterleaved, size_t nFrames,
+template <typename SampleT>
+static void pushResamplerImpl(
+    bool bypass, int ch, int L, int M, int T, int D,
+    const double* __restrict cPtr, double* __restrict ringPtr,
+    int64_t& nIn, int64_t& k,
+    const SampleT* __restrict inInterleaved, size_t nFrames,
     std::vector<double>& outCh0, std::vector<double>& outCh1)
 {
     outCh0.clear();
@@ -117,27 +123,24 @@ void RealtimeDsdEngine::StreamResampler::push(
     if (bypass) {
         outCh0.resize(nFrames);
         outCh1.resize(nFrames);
+        double* __restrict o0 = outCh0.data();
+        double* __restrict o1 = outCh1.data();
         if (ch >= 2) {
             for (size_t i = 0; i < nFrames; ++i) {
-                outCh0[i] = (double)inInterleaved[i * (size_t)ch];
-                outCh1[i] = (double)inInterleaved[i * (size_t)ch + 1];
+                o0[i] = (double)inInterleaved[i * (size_t)ch];
+                o1[i] = (double)inInterleaved[i * (size_t)ch + 1];
             }
         } else {
             for (size_t i = 0; i < nFrames; ++i) {
                 double v = (double)inInterleaved[i];
-                outCh0[i] = v;
-                outCh1[i] = v;
+                o0[i] = v; o1[i] = v;
             }
         }
         return;
     }
 
     const size_t estOut = (size_t)(((int64_t)nFrames * L) / M) + 16;
-    outCh0.reserve(estOut);
-    outCh1.reserve(estOut);
-
-    double* __restrict ringPtr = ring.data();
-    const double* __restrict cPtr = c.data();
+    if (outCh0.capacity() < estOut) { outCh0.reserve(estOut); outCh1.reserve(estOut); }
     const int mask = T - 1;
 
     for (size_t i = 0; i < nFrames; ++i) {
@@ -158,6 +161,18 @@ void RealtimeDsdEngine::StreamResampler::push(
             const int r = (int)(a - q * (int64_t)L);
             const double* __restrict cc = cPtr + (size_t)r * (size_t)T;
             const int jhi = (q < (int64_t)(T - 1)) ? (int)q : (T - 1);
+#if defined(__aarch64__)
+            float64x2_t acc = vdupq_n_f64(0.0);
+            int idx = (int)(q - jhi);
+            for (int j = jhi; j >= 0; --j) {
+                const size_t rOff = ((size_t)idx & (size_t)mask) << 1;
+                float64x2_t samp = vld1q_f64(ringPtr + rOff);
+                acc = vfmaq_n_f64(acc, samp, cc[j]);
+                ++idx;
+            }
+            outCh0.push_back(vgetq_lane_f64(acc, 0));
+            outCh1.push_back(vgetq_lane_f64(acc, 1));
+#else
             double s0 = 0.0, s1 = 0.0;
             int idx = (int)(q - jhi);
             for (int j = jhi; j >= 0; --j) {
@@ -169,77 +184,24 @@ void RealtimeDsdEngine::StreamResampler::push(
             }
             outCh0.push_back(s0);
             outCh1.push_back(s1);
+#endif
             ++k;
         }
     }
+}
+
+void RealtimeDsdEngine::StreamResampler::push(
+    const float* inInterleaved, size_t nFrames,
+    std::vector<double>& outCh0, std::vector<double>& outCh1)
+{
+    pushResamplerImpl(bypass, ch, L, M, T, D, c.data(), ring.data(), nIn, k, inInterleaved, nFrames, outCh0, outCh1);
 }
 
 void RealtimeDsdEngine::StreamResampler::pushDouble(
     const double* inInterleaved, size_t nFrames,
     std::vector<double>& outCh0, std::vector<double>& outCh1)
 {
-    outCh0.clear();
-    outCh1.clear();
-    if (nFrames == 0) return;
-
-    if (bypass) {
-        outCh0.resize(nFrames);
-        outCh1.resize(nFrames);
-        if (ch >= 2) {
-            for (size_t i = 0; i < nFrames; ++i) {
-                outCh0[i] = inInterleaved[i * (size_t)ch];
-                outCh1[i] = inInterleaved[i * (size_t)ch + 1];
-            }
-        } else {
-            for (size_t i = 0; i < nFrames; ++i) {
-                double v = inInterleaved[i];
-                outCh0[i] = v;
-                outCh1[i] = v;
-            }
-        }
-        return;
-    }
-
-    const size_t estOut = (size_t)(((int64_t)nFrames * L) / M) + 16;
-    outCh0.reserve(estOut);
-    outCh1.reserve(estOut);
-
-    double* __restrict ringPtr = ring.data();
-    const double* __restrict cPtr = c.data();
-    const int mask = T - 1;
-
-    for (size_t i = 0; i < nFrames; ++i) {
-        const size_t slot = ((size_t)nIn & (size_t)mask) << 1;
-        if (ch >= 2) {
-            ringPtr[slot]     = inInterleaved[i * (size_t)ch];
-            ringPtr[slot + 1] = inInterleaved[i * (size_t)ch + 1];
-        } else {
-            double v = inInterleaved[i];
-            ringPtr[slot]     = v;
-            ringPtr[slot + 1] = v;
-        }
-        ++nIn;
-        for (;;) {
-            const int64_t a = k * (int64_t)M + (int64_t)D;
-            const int64_t q = a / (int64_t)L;
-            if (q >= nIn) break;
-            const int r = (int)(a - q * (int64_t)L);
-            const double* __restrict cc = cPtr + (size_t)r * (size_t)T;
-            const int jhi = (q < (int64_t)(T - 1)) ? (int)q : (T - 1);
-            double s0 = 0.0, s1 = 0.0;
-            int idx = (int)(q - jhi);
-            for (int j = jhi; j >= 0; --j) {
-                const double w = cc[j];
-                const size_t rOff = ((size_t)idx & (size_t)mask) << 1;
-                s0 += w * ringPtr[rOff];
-                s1 += w * ringPtr[rOff + 1];
-                ++idx;
-            }
-            outCh0.push_back(s0);
-            outCh1.push_back(s1);
-            ++k;
-        }
-    }
+    pushResamplerImpl(bypass, ch, L, M, T, D, c.data(), ring.data(), nIn, k, inInterleaved, nFrames, outCh0, outCh1);
 }
 
 void RealtimeDsdEngine::Jm21Ch::init(int mode) {
@@ -256,65 +218,93 @@ void RealtimeDsdEngine::Jm21Ch::init(int mode) {
 void RealtimeDsdEngine::Jm21Ch::processBlock(const double* in, int n, std::vector<uint8_t>& outBytes) {
     if (n <= 0) return;
     const size_t cap = (size_t)n * 32 + 64;
-    if (src.size() < cap) src.resize(cap);
-    if (buf.size() < cap) buf.resize(cap);
-    std::memcpy(src.data(), in, (size_t)n * sizeof(double));
+    if (bufA.size() < cap) bufA.resize(cap);
+    if (bufB.size() < cap) bufB.resize(cap);
+
+    // Zero-copy ping-pong 5-stage 2x zero-insertion + biquad.
+    // Even/odd unrolling eliminates writing & reading interleaved zeros and
+    // skips multiplications by 0.0 while keeping bit-exact IEEE-754 rounding.
+    const double* curIn = in;
+    double* curOut = bufA.data();
 
     for (int stage = 0; stage < 5; ++stage) {
         const int thr = n << stage;
-        double* __restrict bPtr = buf.data();
-        const double* __restrict sPtr = src.data();
-        for (int k = 0; k < thr; ++k) {
-            bPtr[2 * k]     = sPtr[k];
-            bPtr[2 * k + 1] = 0.0;
-        }
         double d1 = st[stage][0], Dm2 = st[stage][1], Dm1 = st[stage][2];
-        double Aprev = 0.0;
-        const int cnt = 2 * thr;
-        for (int i = 0; i < cnt; ++i) {
-            const double A0 = bPtr[i];
-            const double u   = A0 * kBq14;
-            const double d1k = hwFma(d1, kBq15, Aprev * kBq14);
-            const double d0  = hwFma(d1k, kBq15, u);
-            const double s   = d1k + d0;
-            const double v2  = hwFma(Dm1, kBq10, Dm2 * kBq9);
-            const double Dk  = hwFma(s, kBq11, v2);
-            const double o2  = hwFma(Dm1, kBq13, Dk * kBq12);
-            bPtr[i] = hwFma(Dm2, kBq12, o2);
-            d1 = d1k; Dm2 = Dm1; Dm1 = Dk; Aprev = A0;
+
+        for (int k = 0; k < thr; ++k) {
+            // Even sample (2k): input = curIn[k], Aprev = 0.0
+            const double A0  = curIn[k];
+            const double u0  = A0 * kBq14;
+            const double d1e = d1 * kBq15;                  // hwFma(d1, kBq15, 0.0)
+            const double d0e = hwFma(d1e, kBq15, u0);
+            const double se  = d1e + d0e;
+            const double v2e = hwFma(Dm1, kBq10, Dm2 * kBq9);
+            const double Dke = hwFma(se, kBq11, v2e);
+            const double o2e = hwFma(Dm1, kBq13, Dke * kBq12);
+            curOut[2 * k] = hwFma(Dm2, kBq12, o2e);
+
+            // Odd sample (2k+1): input = 0.0, Aprev = A0 (so Aprev * kBq14 == u0)
+            const double d1o = hwFma(d1e, kBq15, u0);
+            const double d0o = d1o * kBq15;                 // hwFma(d1o, kBq15, 0.0)
+            const double so  = d1o + d0o;
+            const double v2o = hwFma(Dke, kBq10, Dm1 * kBq9);
+            const double Dko = hwFma(so, kBq11, v2o);
+            const double o2o = hwFma(Dke, kBq13, Dko * kBq12);
+            curOut[2 * k + 1] = hwFma(Dm1, kBq12, o2o);
+
+            d1  = d1o;
+            Dm2 = Dke;
+            Dm1 = Dko;
         }
         st[stage][0] = d1; st[stage][1] = Dm2; st[stage][2] = Dm1;
-        std::memcpy(src.data(), bPtr, (size_t)cnt * sizeof(double));
+
+        // Ping-pong buffers with ZERO memcpy!
+        curIn = curOut;
+        curOut = (curOut == bufA.data()) ? bufB.data() : bufA.data();
     }
 
     const int total = n * 32;
-    const size_t nBytes = (size_t)(total / 8);
+    const size_t nBytes = (size_t)(total >> 3);
     const size_t oldSz = outBytes.size();
     outBytes.resize(oldSz + nBytes);
     uint8_t* __restrict dst = outBytes.data() + oldSz;
-    const double* __restrict inBuf = buf.data();
+    const double* __restrict inBuf = curIn;
 
+#if defined(__aarch64__)
     if (taps == 8) {
+        // ARM64 NEON float64x2_t dual-chain quantiser: computes v (lane 0) and u (lane 1)
+        // simultaneously with single-rounding vfmaq_f64 — cuts FMA instructions in HALF!
         double s0 = qs[0], s1 = qs[1], s2 = qs[2], s3 = qs[3];
         double s4 = qs[4], s5 = qs[5], s6 = qs[6], s7 = qs[7];
-        const double a0 = A[0], a1 = A[1], a2 = A[2], a3 = A[3];
-        const double a4 = A[4], a5 = A[5], a6 = A[6], a7 = A[7];
-        const double b0 = B[0], b1 = B[1], b2 = B[2], b3 = B[3];
-        const double b4 = B[4], b5 = B[5], b6 = B[6], b7 = B[7];
+        const float64x2_t ab0 = { A[0], B[0] };
+        const float64x2_t ab1 = { A[1], B[1] };
+        const float64x2_t ab2 = { A[2], B[2] };
+        const float64x2_t ab3 = { A[3], B[3] };
+        const float64x2_t ab4 = { A[4], B[4] };
+        const float64x2_t ab5 = { A[5], B[5] };
+        const float64x2_t ab6 = { A[6], B[6] };
+        const float64x2_t ab7 = { A[7], B[7] };
+
         for (size_t bi = 0; bi < nBytes; ++bi) {
             uint8_t packed = 0;
-            const int base = (int)(bi << 3);
+            const double* blkIn = inBuf + (bi << 3);
             for (int k = 0; k < 8; ++k) {
-                const double tbl = inBuf[base + k];
-                double v = s0 * a0;
-                v = hwFma(s1, a1, v); v = hwFma(s2, a2, v); v = hwFma(s3, a3, v);
-                v = hwFma(s4, a4, v); v = hwFma(s5, a5, v); v = hwFma(s6, a6, v);
-                v = hwFma(tbl, d8, v); v = hwFma(s7, a7, v);
+                float64x2_t vu = vmulq_n_f64(ab0, s0);
+                vu = vfmaq_n_f64(vu, ab1, s1);
+                vu = vfmaq_n_f64(vu, ab2, s2);
+                vu = vfmaq_n_f64(vu, ab3, s3);
+                vu = vfmaq_n_f64(vu, ab4, s4);
+                vu = vfmaq_n_f64(vu, ab5, s5);
+                vu = vfmaq_n_f64(vu, ab6, s6);
 
-                double u = s0 * b0;
-                u = hwFma(s1, b1, u); u = hwFma(s2, b2, u); u = hwFma(s3, b3, u);
-                u = hwFma(s4, b4, u); u = hwFma(s5, b5, u); u = hwFma(s6, b6, u);
-                u = hwFma(s7, b7, u);
+                // Fold tbl * d8 into lane 0 (v) before final tap 7, exact firmware order
+                double v = hwFma(blkIn[k], d8, vgetq_lane_f64(vu, 0));
+                double u = vgetq_lane_f64(vu, 1);
+                float64x2_t vuFinal = { v, u };
+                vuFinal = vfmaq_n_f64(vuFinal, ab7, s7);
+
+                v = vgetq_lane_f64(vuFinal, 0);
+                u = vgetq_lane_f64(vuFinal, 1);
 
                 const int bit = (v >= 0.0) ? 1 : 0;
                 const double qq = (v < 0.0) ? 1.0 : -1.0;
@@ -326,29 +316,32 @@ void RealtimeDsdEngine::Jm21Ch::processBlock(const double* in, int n, std::vecto
         }
         qs[0] = s0; qs[1] = s1; qs[2] = s2; qs[3] = s3;
         qs[4] = s4; qs[5] = s5; qs[6] = s6; qs[7] = s7;
-    } else {
-        for (size_t bi = 0; bi < nBytes; ++bi) {
-            uint8_t packed = 0;
-            const int base = (int)(bi << 3);
-            for (int k = 0; k < 8; ++k) {
-                const double tbl = inBuf[base + k];
-                double v = qs[0] * A[0];
-                for (int i = 1; i < taps - 1; ++i) v = hwFma(qs[i], A[i], v);
-                v = hwFma(tbl, d8, v);
-                v = hwFma(qs[taps - 1], A[taps - 1], v);
+        return;
+    }
+#endif
 
-                double u = qs[0] * B[0];
-                for (int i = 1; i < taps; ++i) u = hwFma(qs[i], B[i], u);
+    // General / non-ARM64 path
+    for (size_t bi = 0; bi < nBytes; ++bi) {
+        uint8_t packed = 0;
+        const int base = (int)(bi << 3);
+        for (int k = 0; k < 8; ++k) {
+            const double tbl = inBuf[base + k];
+            double v = qs[0] * A[0];
+            for (int i = 1; i < taps - 1; ++i) v = hwFma(qs[i], A[i], v);
+            v = hwFma(tbl, d8, v);
+            v = hwFma(qs[taps - 1], A[taps - 1], v);
 
-                const int bit = (v >= 0.0) ? 1 : 0;
-                const double qq = (v < 0.0) ? 1.0 : -1.0;
-                const double tot = (u + v) + qq;
-                for (int i = taps - 1; i > 0; --i) qs[i] = qs[i - 1];
-                qs[0] = tot;
-                if (bit) packed |= (uint8_t)(1u << (7 - k));
-            }
-            dst[bi] = packed;
+            double u = qs[0] * B[0];
+            for (int i = 1; i < taps; ++i) u = hwFma(qs[i], B[i], u);
+
+            const int bit = (v >= 0.0) ? 1 : 0;
+            const double qq = (v < 0.0) ? 1.0 : -1.0;
+            const double tot = (u + v) + qq;
+            for (int i = taps - 1; i > 0; --i) qs[i] = qs[i - 1];
+            qs[0] = tot;
+            if (bit) packed |= (uint8_t)(1u << (7 - k));
         }
+        dst[bi] = packed;
     }
 }
 
@@ -427,6 +420,43 @@ void RealtimeDsdEngine::FirCh::processBlock(const double* in, int n, std::vector
     }
 }
 
+void RealtimeDsdEngine::startWorker() {
+    shutdownWorker();
+    workerStop_ = false;
+    workerHasJob_ = false;
+    workerDone_ = false;
+    worker_ = std::thread([this]() {
+        setpriority(PRIO_PROCESS, 0, -16);
+        std::unique_lock<std::mutex> lk(workMu_);
+        for (;;) {
+            workCv_.wait(lk, [&]() { return workerStop_ || workerHasJob_; });
+            if (workerStop_) break;
+            int n = jobN_;
+            auto* outR = jobOutR_;
+            workerHasJob_ = false;
+            lk.unlock();
+
+            if (useJm21_) jm_[1].processBlock(tmpCh1_.data(), n, *outR);
+            else          fir_[1].processBlock(tmpCh1_.data(), n, *outR);
+
+            lk.lock();
+            workerDone_ = true;
+            doneCv_.notify_one();
+        }
+    });
+}
+
+void RealtimeDsdEngine::shutdownWorker() {
+    if (worker_.joinable()) {
+        {
+            std::lock_guard<std::mutex> lk(workMu_);
+            workerStop_ = true;
+        }
+        workCv_.notify_one();
+        worker_.join();
+    }
+}
+
 void RealtimeDsdEngine::init(int inRate, int channels, int dsdMult, int jm21Mode, bool useJm21) {
     inRate_ = inRate > 0 ? inRate : 48000;
     channels_ = channels > 0 ? channels : 2;
@@ -448,6 +478,26 @@ void RealtimeDsdEngine::init(int inRate, int channels, int dsdMult, int jm21Mode
         fir_[0].init(firL, 16);
         fir_[1].init(firL, 16);
     }
+    startWorker();
+}
+
+void RealtimeDsdEngine::runStereoBlocks(int n, std::vector<uint8_t>& outLeft, std::vector<uint8_t>& outRight) {
+    // Dispatch right channel to persistent worker thread (zero pthread_create!)
+    {
+        std::lock_guard<std::mutex> lk(workMu_);
+        jobN_ = n;
+        jobOutR_ = &outRight;
+        workerDone_ = false;
+        workerHasJob_ = true;
+    }
+    workCv_.notify_one();
+
+    // Process left channel on caller thread simultaneously
+    if (useJm21_) jm_[0].processBlock(tmpCh0_.data(), n, outLeft);
+    else          fir_[0].processBlock(tmpCh0_.data(), n, outLeft);
+
+    std::unique_lock<std::mutex> lk(workMu_);
+    doneCv_.wait(lk, [&]() { return workerDone_; });
 }
 
 size_t RealtimeDsdEngine::process(
@@ -462,16 +512,7 @@ size_t RealtimeDsdEngine::process(
     const int n = (int)tmpCh0_.size();
     if (n <= 0) return 0;
 
-    // Parallel L & R channel processing on ARM64 multi-core
-    if (useJm21_) {
-        std::thread tR([&]() { jm_[1].processBlock(tmpCh1_.data(), n, outRight); });
-        jm_[0].processBlock(tmpCh0_.data(), n, outLeft);
-        tR.join();
-    } else {
-        std::thread tR([&]() { fir_[1].processBlock(tmpCh1_.data(), n, outRight); });
-        fir_[0].processBlock(tmpCh0_.data(), n, outLeft);
-        tR.join();
-    }
+    runStereoBlocks(n, outLeft, outRight);
     return std::min(outLeft.size(), outRight.size());
 }
 
@@ -487,14 +528,6 @@ size_t RealtimeDsdEngine::processDouble(
     const int n = (int)tmpCh0_.size();
     if (n <= 0) return 0;
 
-    if (useJm21_) {
-        std::thread tR([&]() { jm_[1].processBlock(tmpCh1_.data(), n, outRight); });
-        jm_[0].processBlock(tmpCh0_.data(), n, outLeft);
-        tR.join();
-    } else {
-        std::thread tR([&]() { fir_[1].processBlock(tmpCh1_.data(), n, outRight); });
-        fir_[0].processBlock(tmpCh0_.data(), n, outLeft);
-        tR.join();
-    }
+    runStereoBlocks(n, outLeft, outRight);
     return std::min(outLeft.size(), outRight.size());
 }

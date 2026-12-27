@@ -1,3 +1,4 @@
+#include <chrono>
 #include <jni.h>
 #include <memory>
 #include <mutex>
@@ -202,6 +203,27 @@ Java_com_miraling_alltodsd_NativeAudioBridge_nativeStopDirectPlay(JNIEnv*, jobje
         gDirectPlayer->stop();
         gDirectPlayer.reset();
     }
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_miraling_alltodsd_NativeAudioBridge_nativeBenchmarkDsp(JNIEnv* env, jobject, jint dsdMult) {
+    RealtimeDsdEngine eng;
+    eng.init(48000, 2, dsdMult, 0, true);
+    const size_t chunk = 1024;
+    const int iters = 94; // ~2.0 seconds of 48kHz stereo audio
+    std::vector<float> pcm(chunk * 2, 0.125f);
+    std::vector<uint8_t> outL, outR;
+    auto t0 = std::chrono::steady_clock::now();
+    size_t totalBytes = 0;
+    for (int i = 0; i < iters; ++i) {
+        totalBytes += eng.process(pcm.data(), chunk, outL, outR);
+    }
+    double dt = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    double audioSec = (double)(chunk * (size_t)iters) / 48000.0;
+    char buf[192];
+    std::snprintf(buf, sizeof(buf), "BENCH DSD%d (48k->JM21 NEON): %.3fs for %.2fs audio (%.2fx realtime, %zu B/ch)",
+                  dsdMult, dt, audioSec, audioSec / (dt > 1e-6 ? dt : 1e-6), totalBytes);
+    return env->NewStringUTF(buf);
 }
 
 } // extern "C"

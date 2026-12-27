@@ -26,6 +26,8 @@ import android.net.Uri
 import android.os.Build
 import android.os.IBinder
 import android.os.ParcelFileDescriptor
+import android.os.PowerManager
+import android.os.Process
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.graphics.drawable.IconCompat
@@ -68,7 +70,24 @@ class AudioBridgeService : Service() {
     private var audioRecord: AudioRecord? = null
     private var openedDac: UsbDacManager.OpenedDac? = null
     private var openedFilePfd: ParcelFileDescriptor? = null
+    private var wakeLock: PowerManager.WakeLock? = null
     private var workerThread: Thread? = null
+
+    private fun acquireWakeLock() {
+        releaseWakeLock()
+        try {
+            val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+            wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "AllToDSD::RealtimeAudio").apply {
+                setReferenceCounted(false)
+                acquire(6 * 60 * 60 * 1000L) // up to 6 hours, released on stop
+            }
+        } catch (_: Exception) {}
+    }
+
+    private fun releaseWakeLock() {
+        try { wakeLock?.let { if (it.isHeld) it.release() } } catch (_: Exception) {}
+        wakeLock = null
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -318,6 +337,7 @@ class AudioBridgeService : Service() {
 
             isDirectMode.set(true)
             isRunning.set(true)
+            acquireWakeLock()
             lastStatus = res
             startForegroundCompat(
                 title = badgeTitle,
@@ -413,7 +433,7 @@ class AudioBridgeService : Service() {
                         .build()
                     val candidate = AudioRecord.Builder()
                         .setAudioFormat(fmt)
-                        .setBufferSizeInBytes(maxOf(minBuf * 2, 1024 * 2 * 4))
+                        .setBufferSizeInBytes(maxOf(minBuf * 4, 8192 * 2 * 4))
                         .setAudioPlaybackCaptureConfig(captureConfig)
                         .build()
                     if (candidate.state == AudioRecord.STATE_INITIALIZED) {
@@ -451,6 +471,7 @@ class AudioBridgeService : Service() {
 
             isDirectMode.set(false)
             isRunning.set(true)
+            acquireWakeLock()
             lastStatus = "运行中：$badgeTitle\n$startRes"
             startForegroundCompat(
                 title = badgeTitle,
@@ -463,7 +484,8 @@ class AudioBridgeService : Service() {
             Log.i(TAG, "Realtime DSD bridge started: $badgeTitle")
 
             workerThread = thread(start = true, name = "AllToDSD-Pump", priority = Thread.MAX_PRIORITY) {
-                val framesPerChunk = 512
+                try { Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO) } catch (_: Exception) {}
+                val framesPerChunk = 1024 // ~21.3 ms @ 48 kHz for smoother scheduling & higher DSP efficiency
                 val pcmBuf = FloatArray(framesPerChunk * 2)
                 try {
                     rec.startRecording()
@@ -510,6 +532,7 @@ class AudioBridgeService : Service() {
         openedFilePfd = null
         try { mediaProjection?.stop() } catch (_: Exception) {}
         mediaProjection = null
+        releaseWakeLock()
     }
 
     override fun onDestroy() {

@@ -50,4 +50,6 @@ object NativeAudioBridge {
     external fun nativeGetDirectFormat(): IntArray
 
     external fun nativeStopDirectPlay()
+
+    external fun nativeBenchmarkDsp(dsdMult: Int): String
 }

@@ -1,25 +1,30 @@
 #ifndef ALLTODSD_REALTIME_DSP_H
 #define ALLTODSD_REALTIME_DSP_H
 
+#include <atomic>
+#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
+#include <mutex>
+#include <thread>
 #include <vector>
 
-// Realtime streaming All-To-DSD processor for Android ARM64/x86_64.
-// Takes interleaved float PCM (e.g. 48 kHz / 44.1 kHz stereo from AudioPlaybackCapture),
-// resamples on the fly to the target JM21/DSD base rate (e.g. 352.8 kHz for DSD256),
-// runs the exact JM21 5-stage biquad + 8/6/4-tap 1-bit noise shaper using native
-// single-rounding ARM64 fmadd instructions, and emits packed DSD bytes per channel.
+// High-performance realtime All-To-DSD processor for Android ARM64/x86_64.
+// Optimizations:
+//   - Persistent dedicated right-channel worker thread (zero per-chunk pthread_create)
+//   - Zero-copy ping-pong 5-stage even/odd unrolled biquad interpolator
+//   - ARM64 NEON 128-bit float64x2_t (vfmaq_f64) dual-chain quantiser (2x fewer ops, bit-exact)
+//   - Pre-allocated scratch buffers (zero heap allocation in audio callback)
 class RealtimeDsdEngine {
 public:
+    RealtimeDsdEngine() = default;
+    ~RealtimeDsdEngine() { shutdownWorker(); }
+
     void init(int inRate, int channels, int dsdMult, int jm21Mode, bool useJm21);
 
-    // Feed interleaved float PCM frames (`inFrames * channels` floats).
     size_t process(const float* pcmInterleaved, size_t inFrames,
                    std::vector<uint8_t>& outLeft, std::vector<uint8_t>& outRight);
 
-    // Feed interleaved 64-bit double PCM frames directly (zero float truncation,
-    // used by zero-SRC native FLAC/WAV direct USB player).
     size_t processDouble(const double* pcmInterleaved, size_t inFrames,
                          std::vector<uint8_t>& outLeft, std::vector<uint8_t>& outRight);
 
@@ -28,6 +33,10 @@ public:
     bool isMsbFirst() const { return useJm21_; }
 
 private:
+    void startWorker();
+    void shutdownWorker();
+    void runStereoBlocks(int n, std::vector<uint8_t>& outLeft, std::vector<uint8_t>& outRight);
+
     struct StreamResampler {
         int L = 1, M = 1, T = 32, D = 0;
         int ch = 2;
@@ -51,7 +60,7 @@ private:
         const double* B = nullptr;
         int taps = 8;
         double d8 = 16.0;
-        std::vector<double> src, buf;
+        std::vector<double> bufA, bufB;
 
         void init(int mode);
         void processBlock(const double* in, int n, std::vector<uint8_t>& outBytes);
@@ -80,6 +89,17 @@ private:
     Jm21Ch jm_[2];
     FirCh fir_[2];
     std::vector<double> tmpCh0_, tmpCh1_;
+
+    // Persistent right-channel worker thread
+    std::thread worker_;
+    std::mutex workMu_;
+    std::condition_variable workCv_;
+    std::condition_variable doneCv_;
+    bool workerStop_ = false;
+    bool workerHasJob_ = false;
+    bool workerDone_ = false;
+    int jobN_ = 0;
+    std::vector<uint8_t>* jobOutR_ = nullptr;
 };
 
 #endif // ALLTODSD_REALTIME_DSP_H
