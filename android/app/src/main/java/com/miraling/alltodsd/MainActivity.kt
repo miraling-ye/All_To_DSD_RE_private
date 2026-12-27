@@ -11,11 +11,13 @@ import android.os.Bundle
 import android.os.Environment
 import android.provider.MediaStore
 import android.provider.OpenableColumns
+import android.util.Log
 import android.view.Gravity
 import android.view.View
 import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.CheckBox
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
@@ -24,6 +26,7 @@ import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.FileProvider
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -34,7 +37,12 @@ import java.util.Locale
 
 class MainActivity : AppCompatActivity() {
 
+    companion object {
+        private const val TAG = "AllToDSD"
+    }
+
     private var selectedUri: Uri? = null
+    private var selectedFile: File? = null
     private var selectedName: String = ""
     private var lastOutFile: File? = null
     private var convertJob: Job? = null
@@ -50,11 +58,15 @@ class MainActivity : AppCompatActivity() {
     private lateinit var spMode: Spinner
     private lateinit var cbHwAccel: CheckBox
 
+    // DSD256 first & default (DSD64 has an audible noise floor)
+    private val rateValues = intArrayOf(256, 128, 512, 64)
+
     private val pickAudioLauncher = registerForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
             selectedUri = uri
+            selectedFile = null
             selectedName = queryDisplayName(uri)
             tvFileName.text = "已选择：$selectedName"
             tvResult.text = ""
@@ -66,6 +78,23 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(buildUi())
+
+        // Optional automated test trigger via ADB intent extras
+        val testPath = intent?.getStringExtra("test_input_path")
+        if (!testPath.isNullOrEmpty()) {
+            val f = File(testPath)
+            if (f.exists()) {
+                selectedFile = f
+                selectedUri = null
+                selectedName = f.name
+                tvFileName.text = "已选择：${f.name}"
+                btnConvert.isEnabled = true
+                val testRate = intent.getIntExtra("test_rate", 256)
+                val idx = rateValues.indexOf(testRate)
+                if (idx >= 0) spRate.setSelection(idx)
+                startConversion()
+            }
+        }
     }
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
@@ -91,11 +120,19 @@ class MainActivity : AppCompatActivity() {
         }
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(24), dp(20), dp(32))
+            setPadding(dp(20), dp(22), dp(20), dp(32))
         }
         scroll.addView(root)
 
-        // Header
+        // Header with new audio-magic icon
+        root.addView(ImageView(this).apply {
+            setImageResource(R.mipmap.ic_launcher)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+        }, LinearLayout.LayoutParams(dp(64), dp(64)).apply {
+            gravity = Gravity.CENTER_HORIZONTAL
+            bottomMargin = dp(8)
+        })
+
         root.addView(TextView(this).apply {
             text = "✦ 星泠的魔法铺"
             textSize = 13f
@@ -104,7 +141,7 @@ class MainActivity : AppCompatActivity() {
         })
         root.addView(TextView(this).apply {
             text = "泠宝让声音更加清晰的魔法"
-            textSize = 22f
+            textSize = 21f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.parseColor("#3D2B35"))
             gravity = Gravity.CENTER
@@ -113,7 +150,7 @@ class MainActivity : AppCompatActivity() {
         val cores = Runtime.getRuntime().availableProcessors()
         val abi = Build.SUPPORTED_ABIS.firstOrNull() ?: "ARM"
         root.addView(TextView(this).apply {
-            text = "All To DSD Android · $abi / ${cores} 核 · 支持硬件 FMA"
+            text = "All To DSD Android · $abi / ${cores} 核 · 流式低内存 · 硬件 FMA"
             textSize = 12f
             setTextColor(Color.parseColor("#8A6F7D"))
             gravity = Gravity.CENTER
@@ -170,8 +207,14 @@ class MainActivity : AppCompatActivity() {
         spRate = Spinner(this).apply {
             adapter = ArrayAdapter(
                 this@MainActivity, android.R.layout.simple_spinner_dropdown_item,
-                listOf("DSD64 (2.8 MHz · 推荐手机)", "DSD128 (5.6 MHz)", "DSD256 (11.2 MHz)", "DSD512 (22.5 MHz)")
+                listOf(
+                    "DSD256 (11.2 MHz · 推荐)",
+                    "DSD128 (5.6 MHz)",
+                    "DSD512 (22.5 MHz · 极高码率)",
+                    "DSD64 (2.8 MHz · 底噪较高，不推荐)"
+                )
             )
+            setSelection(0) // Default DSD256
         }
         spMode = Spinner(this).apply {
             adapter = ArrayAdapter(
@@ -187,7 +230,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         addRow("处理引擎", spEngine)
-        addRow("目标 DSD 倍率", spRate)
+        addRow("目标 DSD 倍率（推荐 DSD256）", spRate)
         addRow("JM21 量化器档位", spMode)
         optCard.addView(cbHwAccel)
         root.addView(optCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(16) })
@@ -198,7 +241,13 @@ class MainActivity : AppCompatActivity() {
             isEnabled = false
             setTextColor(Color.WHITE)
             background = pillBtnBg("#D47397")
-            setOnClickListener { startConversion() }
+            setOnClickListener {
+                if (convertJob?.isActive == true) {
+                    convertJob?.cancel()
+                } else {
+                    startConversion()
+                }
+            }
         }
         root.addView(btnConvert, LinearLayout.LayoutParams(-1, dp(48)).apply { bottomMargin = dp(14) })
 
@@ -209,7 +258,7 @@ class MainActivity : AppCompatActivity() {
             setPadding(dp(16), dp(14), dp(16), dp(14))
         }
         tvStatus = TextView(this).apply {
-            text = "准备就绪，选一首歌试试吧。"
+            text = "准备就绪，推荐选择 DSD256 转换（DSD64 底噪较高）。"
             textSize = 13f
             setTextColor(Color.parseColor("#6B5560"))
         }
@@ -240,15 +289,17 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun startConversion() {
-        val uri = selectedUri ?: return
-        btnConvert.isEnabled = false
+        val uri = selectedUri
+        val file = selectedFile
+        if (uri == null && file == null) return
+
+        btnConvert.text = "取消转换"
         btnShare.visibility = View.GONE
         progressBar.progress = 0
         tvResult.text = ""
 
-        val rateList = intArrayOf(64, 128, 256, 512)
         val opt = ConvertOptions(
-            dsdRateMult = rateList[spRate.selectedItemPosition],
+            dsdRateMult = rateValues[spRate.selectedItemPosition],
             useJm21 = spEngine.selectedItemPosition == 0,
             jm21Mode = spMode.selectedItemPosition,
             hwAccel = cbHwAccel.isChecked
@@ -257,18 +308,21 @@ class MainActivity : AppCompatActivity() {
         convertJob?.cancel()
         convertJob = CoroutineScope(Dispatchers.Main).launch {
             try {
-                tvStatus.text = "正在解码音频…"
-                val pcm = withContext(Dispatchers.IO) {
-                    AudioDecoder.decode(this@MainActivity, uri, selectedName)
-                }
-
+                tvStatus.text = "正在初始化流式引擎…"
                 val baseName = selectedName.substringBeforeLast('.', "output")
                 val outName = "${baseName}_DSD${opt.dsdRateMult}.dsf"
                 val outDir = File(getExternalFilesDir(Environment.DIRECTORY_MUSIC), "AllToDSD").apply { mkdirs() }
                 val outFile = File(outDir, outName)
 
                 val stats = withContext(Dispatchers.Default) {
-                    DspCore.convert(pcm, outFile, opt) { p, msg ->
+                    DspCore.convertStreaming(
+                        context = this@MainActivity,
+                        uri = uri,
+                        file = file,
+                        displayName = selectedName,
+                        outFile = outFile,
+                        opt = opt
+                    ) { p, msg ->
                         runOnUiThread {
                             progressBar.progress = (p * 1000).toInt().coerceIn(0, 1000)
                             tvStatus.text = msg
@@ -276,24 +330,29 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
 
-                // Also export to public Music/AllToDSD on Android 10+ via MediaStore
                 val exportedNote = withContext(Dispatchers.IO) { exportToPublicMusic(outFile, outName) }
                 lastOutFile = outFile
 
                 val mb = stats.outBytes / 1048576.0
                 val rt = if (stats.elapsedSeconds > 0) stats.audioSeconds / stats.elapsedSeconds else 0.0
-                tvStatus.text = "✦ 转换完成！"
-                tvResult.text = String.format(
+                val summary = String.format(
                     Locale.US,
                     "输出文件：%s (%.2f MiB)\n采样率：%d Hz → DSD %d Hz (%d ch)\n硬件加速：%s\n耗时：%.2f 秒 (%.2fx 实时)\n保存位置：%s",
                     outName, mb, stats.inRate, stats.dsdRate, stats.channels,
                     stats.hwInfo, stats.elapsedSeconds, rt, exportedNote
                 )
+                Log.i(TAG, "CONVERT_SUCCESS: $summary")
+                tvStatus.text = "✦ 转换完成！"
+                tvResult.text = summary
                 btnShare.visibility = View.VISIBLE
-            } catch (e: Exception) {
-                tvStatus.text = "转换失败：${e.message}"
+            } catch (_: CancellationException) {
+                tvStatus.text = "已取消转换"
+            } catch (t: Throwable) {
+                Log.e(TAG, "CONVERT_FAILED", t)
+                tvStatus.text = "转换失败：${t.javaClass.simpleName}: ${t.message}"
             } finally {
-                btnConvert.isEnabled = true
+                btnConvert.text = "开始施展声音魔法"
+                btnConvert.isEnabled = (selectedUri != null || selectedFile != null)
             }
         }
     }
@@ -301,20 +360,22 @@ class MainActivity : AppCompatActivity() {
     private fun exportToPublicMusic(src: File, displayName: String): String {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             try {
+                // MediaStore.Audio rejects audio/x-dsf on Android 14+; MediaStore.Downloads
+                // accepts any binary (.dsf) cleanly into public Download/AllToDSD/.
                 val values = ContentValues().apply {
                     put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
-                    put(MediaStore.MediaColumns.MIME_TYPE, "audio/x-dsf")
-                    put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_MUSIC + "/AllToDSD")
+                    put(MediaStore.MediaColumns.MIME_TYPE, "application/octet-stream")
+                    put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/AllToDSD")
                 }
-                val uri = contentResolver.insert(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, values)
+                val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
                 if (uri != null) {
                     contentResolver.openOutputStream(uri)?.use { out ->
                         src.inputStream().use { it.copyTo(out) }
                     }
-                    return "Music/AllToDSD/$displayName"
+                    return "Download/AllToDSD/$displayName"
                 }
-            } catch (_: Exception) {
-                // Fallback to app external Music dir
+            } catch (e: Exception) {
+                Log.w(TAG, "MediaStore Downloads export fallback: ${e.message}")
             }
         }
         return src.absolutePath

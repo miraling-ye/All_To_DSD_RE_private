@@ -1,34 +1,39 @@
 package com.miraling.alltodsd
 
+import java.io.BufferedOutputStream
 import java.io.File
+import java.io.FileOutputStream
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 /**
  * Standard Sony DSF writer (4096-byte per-channel interleaved blocks).
+ * Uses buffered streaming I/O for speed and matches src/dsf.cpp header layout exactly
+ * (bits_per_sample = 1).
  */
 class DsfWriter(
-    file: File,
+    private val file: File,
     private val channels: Int,
-    private val dsdRate: Int,
-    private val bitOrderMsbFirst: Boolean
+    private val dsdRate: Int
 ) {
-    private val raf = RandomAccessFile(file, "rw")
+    private val out = BufferedOutputStream(FileOutputStream(file), 65536)
     private var dataBytes: Long = 0L
 
     init {
-        raf.setLength(0L)
         // Reserve 28 (DSD) + 52 (fmt) + 12 (data) = 92 bytes header
-        raf.write(ByteArray(92))
+        out.write(ByteArray(92))
     }
 
     fun writeBlock(block4096: ByteArray) {
-        raf.write(block4096, 0, 4096)
+        out.write(block4096, 0, 4096)
         dataBytes += 4096L
     }
 
     fun finish(sampleCountPerChannel: Long) {
+        out.flush()
+        out.close()
+
         val totalFileSize = 92L + dataBytes
         val dataChunkSize = 12L + dataBytes
 
@@ -44,12 +49,12 @@ class DsfWriter(
         hdr.putLong(52L)
         hdr.putInt(1) // format version
         hdr.putInt(0) // DSD raw
-        hdr.putInt(if (channels == 1) 1 else 2) // channel type: 1=mono, 2=stereo
+        hdr.putInt(when (channels) {
+            1 -> 1; 2 -> 2; 3 -> 3; 4 -> 4; 5 -> 5; 6 -> 6; else -> 7
+        })
         hdr.putInt(channels)
         hdr.putInt(dsdRate)
-        // Bit-per-sample field: 1 = LSB-first (FIR), 8 = MSB-first (JM21) or standard 1
-        // Note: DSF spec uses 1 (LSB-first) and 8 (MSB-first); JM21 wire order matches bit-per-sample=1/8
-        hdr.putInt(if (bitOrderMsbFirst) 8 else 1)
+        hdr.putInt(1) // matches src/dsf.cpp: bits per sample = 1
         hdr.putLong(sampleCountPerChannel)
         hdr.putInt(4096) // block size per channel
         hdr.putInt(0)    // reserved
@@ -58,12 +63,13 @@ class DsfWriter(
         hdr.put("data".toByteArray(Charsets.US_ASCII))
         hdr.putLong(dataChunkSize)
 
-        raf.seek(0L)
-        raf.write(hdr.array())
-        raf.close()
+        RandomAccessFile(file, "rw").use { raf ->
+            raf.seek(0L)
+            raf.write(hdr.array())
+        }
     }
 
     fun closeQuietly() {
-        try { raf.close() } catch (_: Exception) {}
+        try { out.close() } catch (_: Exception) {}
     }
 }

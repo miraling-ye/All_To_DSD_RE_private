@@ -1,5 +1,7 @@
 package com.miraling.alltodsd
 
+import android.content.Context
+import android.net.Uri
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -14,7 +16,7 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 data class ConvertOptions(
-    val dsdRateMult: Int = 64,   // 64 / 128 / 256 / 512
+    val dsdRateMult: Int = 256,  // DSD256 recommended (DSD64 has audible noise floor)
     val useJm21: Boolean = true,
     val jm21Mode: Int = 0,       // 0 = 8 taps, 1 = 6 taps, 2 = 4 taps
     val hwAccel: Boolean = true  // ARM64 hardware Math.fma + multi-core channel parallelism
@@ -33,10 +35,11 @@ data class ConvertStats(
 )
 
 /**
- * Full Kotlin port of All To DSD DSP engine:
+ * Streaming low-memory All To DSD DSP engine for Android:
+ * - Constant < 15 MB heap usage even for long hi-res tracks at DSD256 / DSD512
+ * - Streaming polyphase Kaiser-sinc resampler (ring buffer of T=32 frames)
  * - JM21 5-stage 2x zero-stuffing + biquad (32x) & 8/6/4-tap 1-bit noise shaper
  * - Uses java.lang.Math.fma (compiled to native ARM64 fmadd instruction on ART)
- * - Generic Kaiser-sinc polyphase FIR interpolator + leaky NTF modulator
  * - Multi-core coroutine channel parallelism when hwAccel = true
  */
 object DspCore {
@@ -72,7 +75,7 @@ object DspCore {
         3.1969667828000001, -3.8978846131775038, 2.1403520275566841, -0.44562557171397232
     )
 
-    private inline fun hfma(a: Double, b: Double, c: Double, useHwFma: Boolean): Double {
+    private fun hfma(a: Double, b: Double, c: Double, useHwFma: Boolean): Double {
         return if (useHwFma) Math.fma(a, b, c) else a * b + c
     }
 
@@ -97,6 +100,170 @@ object DspCore {
             b = t
         }
         return a
+    }
+
+    /**
+     * Streaming rational polyphase resampler (constant O(T * ch) memory).
+     */
+    private class StreamingResampler(
+        inRate: Int,
+        outRate: Int,
+        private val ch: Int,
+        private val T: Int = 32
+    ) {
+        private val L: Int
+        private val M: Int
+        private val D: Int
+        private val c: DoubleArray
+        private val ring = DoubleArray(T * ch) // T must be power-of-2 (32)
+        private val mask = T - 1
+        private var nIn: Long = 0L
+        private var k: Long = 0L
+
+        init {
+            val g = gcd(inRate, outRate)
+            L = outRate / g
+            M = inRate / g
+            val n = L * T
+            D = (n - 1) / 2
+            val fce = min(0.96, L.toDouble() / M.toDouble())
+            val center = (n - 1) * 0.5
+            val beta = 9.0
+            val i0b = besselI0(beta)
+            val h = DoubleArray(n)
+            for (m in 0 until n) {
+                val t = fce * (m - center) / L.toDouble()
+                val s = if (abs(t) < 1e-12) 1.0 else sin(PI * t) / (PI * t)
+                val r = if (n > 1) (2.0 * m / (n - 1) - 1.0) else 0.0
+                h[m] = s * (besselI0(beta * sqrt(max(0.0, 1.0 - r * r))) / i0b)
+            }
+            c = DoubleArray(n)
+            for (r in 0 until L) {
+                var sum = 0.0
+                for (j in 0 until T) sum += h[r + j * L]
+                if (abs(sum) > 1e-30) {
+                    val inv = 1.0 / sum
+                    for (j in 0 until T) c[r * T + j] = h[r + j * L] * inv
+                } else {
+                    c[r * T] = 1.0
+                }
+            }
+        }
+
+        private fun at(idx: Long, cIdx: Int): Double {
+            val slot = (((idx % T) + T) % T).toInt()
+            return ring[slot * ch + cIdx]
+        }
+
+        suspend fun push(
+            inBuf: DoubleArray,
+            inFrames: Int,
+            emitBlockFrames: Int,
+            onReady: suspend (DoubleArray, Int) -> Unit
+        ) {
+            val outBuf = DoubleArray(emitBlockFrames * ch)
+            var outFrames = 0
+            val ringArr = ring
+            val cArr = c
+            val chN = ch
+            val tVal = T
+            val tMask = mask
+            val lLong = L.toLong()
+            val mLong = M.toLong()
+            val dLong = D.toLong()
+
+            for (i in 0 until inFrames) {
+                val slot = (nIn.toInt() and tMask) * chN
+                val srcOff = i * chN
+                for (ci in 0 until chN) ringArr[slot + ci] = inBuf[srcOff + ci]
+                nIn++
+                while (true) {
+                    val a = k * mLong + dLong
+                    val q = a / lLong
+                    if (q >= nIn) break
+                    val r = (a - q * lLong).toInt()
+                    val cBase = r * tVal
+                    val jhi = if (q < tVal - 1) q.toInt() else (tVal - 1)
+                    val dst = outFrames * chN
+                    if (chN == 2) {
+                        var s0 = 0.0
+                        var s1 = 0.0
+                        var idx = (q - jhi).toInt()
+                        var j = jhi
+                        while (j >= 0) {
+                            val w = cArr[cBase + j]
+                            val rOff = (idx and tMask) shl 1
+                            s0 += w * ringArr[rOff]
+                            s1 += w * ringArr[rOff + 1]
+                            idx++
+                            j--
+                        }
+                        outBuf[dst] = s0
+                        outBuf[dst + 1] = s1
+                    } else {
+                        for (ci in 0 until chN) {
+                            var s = 0.0
+                            var idx = (q - jhi).toInt()
+                            var j = jhi
+                            while (j >= 0) {
+                                s += cArr[cBase + j] * ringArr[(idx and tMask) * chN + ci]
+                                idx++
+                                j--
+                            }
+                            outBuf[dst + ci] = s
+                        }
+                    }
+                    outFrames++
+                    k++
+                    if (outFrames == emitBlockFrames) {
+                        onReady(outBuf, outFrames)
+                        outFrames = 0
+                    }
+                }
+            }
+            if (outFrames > 0) {
+                onReady(outBuf, outFrames)
+            }
+        }
+
+        suspend fun finish(
+            emitBlockFrames: Int,
+            onReady: suspend (DoubleArray, Int) -> Unit
+        ) {
+            if (nIn == 0L) return
+            val aEnd = nIn * L.toLong() - D.toLong()
+            val want = if (aEnd <= 0L) 0L else (aEnd / M.toLong()) + 1L
+            val last = nIn - 1L
+            val outBuf = DoubleArray(emitBlockFrames * ch)
+            var outFrames = 0
+            while (k < want) {
+                val a = k * M.toLong() + D.toLong()
+                val r = (a % L.toLong()).toInt()
+                val q = a / L.toLong()
+                val cBase = r * T
+                val jlo = max(0L, q - last)
+                val jhi = min((T - 1).toLong(), q)
+                val dst = outFrames * ch
+                for (ci in 0 until ch) {
+                    var s = 0.0
+                    var j = jhi
+                    while (j >= jlo) {
+                        s += c[cBase + j.toInt()] * at(q - j, ci)
+                        j--
+                    }
+                    outBuf[dst + ci] = s
+                }
+                outFrames++
+                k++
+                if (outFrames == emitBlockFrames) {
+                    onReady(outBuf, outFrames)
+                    outFrames = 0
+                }
+            }
+            if (outFrames > 0) {
+                onReady(outBuf, outFrames)
+            }
+        }
     }
 
     private class Jm21Channel(mode: Int, private val useHwFma: Boolean) {
@@ -134,19 +301,32 @@ object DspCore {
                 var dm1 = st[stage][2]
                 var aPrev = 0.0
                 val cnt = 2 * thr
-                for (i in 0 until cnt) {
-                    val a = buf[i]
-                    val u = a * BQ14
-                    val d1k = hfma(d1, BQ15, aPrev * BQ14, useHwFma)
-                    val d0 = hfma(d1k, BQ15, u, useHwFma)
-                    val s = d1k + d0
-                    val v1 = dm2 * BQ9
-                    val v2 = hfma(dm1, BQ10, v1, useHwFma)
-                    val dk = hfma(s, BQ11, v2, useHwFma)
-                    val o1 = dk * BQ12
-                    val o2 = hfma(dm1, BQ13, o1, useHwFma)
-                    buf[i] = hfma(dm2, BQ12, o2, useHwFma)
-                    d1 = d1k; dm2 = dm1; dm1 = dk; aPrev = a
+                if (useHwFma) {
+                    for (i in 0 until cnt) {
+                        val a = buf[i]
+                        val u = a * BQ14
+                        val d1k = Math.fma(d1, BQ15, aPrev * BQ14)
+                        val d0 = Math.fma(d1k, BQ15, u)
+                        val s = d1k + d0
+                        val v2 = Math.fma(dm1, BQ10, dm2 * BQ9)
+                        val dk = Math.fma(s, BQ11, v2)
+                        val o2 = Math.fma(dm1, BQ13, dk * BQ12)
+                        buf[i] = Math.fma(dm2, BQ12, o2)
+                        d1 = d1k; dm2 = dm1; dm1 = dk; aPrev = a
+                    }
+                } else {
+                    for (i in 0 until cnt) {
+                        val a = buf[i]
+                        val u = a * BQ14
+                        val d1k = d1 * BQ15 + aPrev * BQ14
+                        val d0 = d1k * BQ15 + u
+                        val s = d1k + d0
+                        val v2 = dm1 * BQ10 + dm2 * BQ9
+                        val dk = s * BQ11 + v2
+                        val o2 = dm1 * BQ13 + dk * BQ12
+                        buf[i] = dm2 * BQ12 + o2
+                        d1 = d1k; dm2 = dm1; dm1 = dk; aPrev = a
+                    }
                 }
                 st[stage][0] = d1; st[stage][1] = dm2; st[stage][2] = dm1
                 System.arraycopy(buf, 0, src, 0, cnt)
@@ -158,29 +338,66 @@ object DspCore {
             val a = aCoeffs
             val b = bCoeffs
             val t = taps
-            var p = 0
-            while (p < total) {
-                val m = min(8, total - p)
-                var packed = 0
-                for (k in 0 until m) {
-                    val tbl = buf[p + k]
-                    var v = qs[0] * a[0]
-                    for (i in 1 until t - 1) v = hfma(qs[i], a[i], v, useHwFma)
-                    v = hfma(tbl, d8, v, useHwFma)
-                    v = hfma(qs[t - 1], a[t - 1], v, useHwFma)
+            if (useHwFma && t == 8) {
+                // Fully register-unrolled 8-tap hardware FMA fast path (device default mode 0)
+                var s0 = qs[0]; var s1 = qs[1]; var s2 = qs[2]; var s3 = qs[3]
+                var s4 = qs[4]; var s5 = qs[5]; var s6 = qs[6]; var s7 = qs[7]
+                val a0 = a[0]; val a1 = a[1]; val a2 = a[2]; val a3 = a[3]
+                val a4 = a[4]; val a5 = a[5]; val a6 = a[6]; val a7 = a[7]
+                val b0 = b[0]; val b1 = b[1]; val b2 = b[2]; val b3 = b[3]
+                val b4 = b[4]; val b5 = b[5]; val b6 = b[6]; val b7 = b[7]
+                var p = 0
+                while (p < total) {
+                    val m = min(8, total - p)
+                    var packed = 0
+                    for (k in 0 until m) {
+                        val tbl = buf[p + k]
+                        var v = s0 * a0
+                        v = Math.fma(s1, a1, v); v = Math.fma(s2, a2, v); v = Math.fma(s3, a3, v)
+                        v = Math.fma(s4, a4, v); v = Math.fma(s5, a5, v); v = Math.fma(s6, a6, v)
+                        v = Math.fma(tbl, d8, v); v = Math.fma(s7, a7, v)
 
-                    var u = qs[0] * b[0]
-                    for (i in 1 until t) u = hfma(qs[i], b[i], u, useHwFma)
+                        var u = s0 * b0
+                        u = Math.fma(s1, b1, u); u = Math.fma(s2, b2, u); u = Math.fma(s3, b3, u)
+                        u = Math.fma(s4, b4, u); u = Math.fma(s5, b5, u); u = Math.fma(s6, b6, u)
+                        u = Math.fma(s7, b7, u)
 
-                    val bit = if (v >= 0.0) 1 else 0
-                    val qq = if (v < 0.0) 1.0 else -1.0
-                    val tot = (u + v) + qq
-                    for (i in t - 1 downTo 1) qs[i] = qs[i - 1]
-                    qs[0] = tot
-                    if (bit != 0) packed = packed or (1 shl (7 - k))
+                        val bit = if (v >= 0.0) 1 else 0
+                        val qq = if (v < 0.0) 1.0 else -1.0
+                        val tot = (u + v) + qq
+                        s7 = s6; s6 = s5; s5 = s4; s4 = s3; s3 = s2; s2 = s1; s1 = s0; s0 = tot
+                        if (bit != 0) packed = packed or (1 shl (7 - k))
+                    }
+                    outBytes[bIdx++] = packed.toByte()
+                    p += 8
                 }
-                outBytes[bIdx++] = packed.toByte()
-                p += 8
+                qs[0] = s0; qs[1] = s1; qs[2] = s2; qs[3] = s3
+                qs[4] = s4; qs[5] = s5; qs[6] = s6; qs[7] = s7
+            } else {
+                var p = 0
+                while (p < total) {
+                    val m = min(8, total - p)
+                    var packed = 0
+                    for (k in 0 until m) {
+                        val tbl = buf[p + k]
+                        var v = qs[0] * a[0]
+                        for (i in 1 until t - 1) v = hfma(qs[i], a[i], v, useHwFma)
+                        v = hfma(tbl, d8, v, useHwFma)
+                        v = hfma(qs[t - 1], a[t - 1], v, useHwFma)
+
+                        var u = qs[0] * b[0]
+                        for (i in 1 until t) u = hfma(qs[i], b[i], u, useHwFma)
+
+                        val bit = if (v >= 0.0) 1 else 0
+                        val qq = if (v < 0.0) 1.0 else -1.0
+                        val tot = (u + v) + qq
+                        for (i in t - 1 downTo 1) qs[i] = qs[i - 1]
+                        qs[0] = tot
+                        if (bit != 0) packed = packed or (1 shl (7 - k))
+                    }
+                    outBytes[bIdx++] = packed.toByte()
+                    p += 8
+                }
             }
             return outBytes
         }
@@ -214,7 +431,6 @@ object DspCore {
             for (p in 0 until L) {
                 for (j in 0 until M) c[p * M + j] = hh[p + j * L]
             }
-            // 4th-order leaky NTF taps (leak = 0.60)
             var binom = 1.0
             val leak = 0.60
             for (j in 1..4) {
@@ -270,78 +486,8 @@ object DspCore {
         }
     }
 
-    private suspend fun resamplePcm(
-        pcm: PcmAudio, outRate: Int, parallel: Boolean
-    ): PcmAudio {
-        if (pcm.sampleRate == outRate) return pcm
-        val g = gcd(pcm.sampleRate, outRate)
-        val L = outRate / g
-        val M = pcm.sampleRate / g
-        val T = 32
-        val N = L * T
-        val D = (N - 1) / 2
-        val fce = min(0.96, L.toDouble() / M.toDouble())
-        val center = (N - 1) * 0.5
-        val beta = 9.0
-        val i0b = besselI0(beta)
-        val h = DoubleArray(N)
-        for (m in 0 until N) {
-            val t = fce * (m - center) / L.toDouble()
-            val s = if (abs(t) < 1e-12) 1.0 else sin(PI * t) / (PI * t)
-            val r = if (N > 1) (2.0 * m / (N - 1) - 1.0) else 0.0
-            h[m] = s * (besselI0(beta * sqrt(max(0.0, 1.0 - r * r))) / i0b)
-        }
-        val c = DoubleArray(N)
-        for (r in 0 until L) {
-            var sum = 0.0
-            for (j in 0 until T) sum += h[r + j * L]
-            if (abs(sum) > 1e-30) {
-                val inv = 1.0 / sum
-                for (j in 0 until T) c[r * T + j] = h[r + j * L] * inv
-            } else {
-                c[r * T] = 1.0
-            }
-        }
-
-        val ch = pcm.channels
-        val nIn = pcm.samples.size / ch
-        val aEnd = nIn.toLong() * L.toLong() - D.toLong()
-        val nOut = if (aEnd <= 0L) 0 else ((aEnd / M.toLong()) + 1L).toInt()
-        val res = DoubleArray(nOut * ch)
-        val last = nIn.toLong() - 1L
-
-        val runChannel: (Int) -> Unit = { chIdx ->
-            val mono = DoubleArray(nIn) { pcm.samples[it * ch + chIdx] }
-            for (k in 0 until nOut) {
-                val a = k.toLong() * M.toLong() + D.toLong()
-                val r = (a % L).toInt()
-                val q = a / L
-                val jlo = max(0L, q - last)
-                val jhi = min((T - 1).toLong(), q)
-                val cBase = r * T
-                val xBase = (q - jhi).toInt()
-                var s = 0.0
-                var j = jhi
-                while (j >= jlo) {
-                    s += c[cBase + j.toInt()] * mono[xBase + (jhi - j).toInt()]
-                    j--
-                }
-                res[k * ch + chIdx] = s
-            }
-        }
-
-        if (parallel && ch >= 2) {
-            coroutineScope {
-                (0 until ch).map { chIdx -> async(Dispatchers.Default) { runChannel(chIdx) } }.awaitAll()
-            }
-        } else {
-            for (chIdx in 0 until ch) runChannel(chIdx)
-        }
-        return PcmAudio(res, outRate, ch)
-    }
-
     private fun buildDitherBuffer(): DoubleArray {
-        val len = 1 shl 18 // 262144 cyclic samples
+        val len = 1 shl 18
         val buf = DoubleArray(len)
         var seed = 0x2545f491u
         fun rnd(): Double {
@@ -361,143 +507,208 @@ object DspCore {
         return buf
     }
 
-    suspend fun convert(
-        pcmIn: PcmAudio,
+    private fun planFirRate(inRate: Int, reqL: Int): Pair<Int, Int> {
+        val base = 44100
+        var bestT = 0
+        for (t in 0 until 8) {
+            val div = 1 shl t
+            if (reqL % div != 0) continue
+            val l2 = reqL / div
+            if (l2 < 64) break
+            val rate = base shl t
+            if (rate > inRate && t > 0) continue
+            bestT = t
+        }
+        return Pair(base shl bestT, reqL shr bestT)
+    }
+
+    suspend fun convertStreaming(
+        context: Context?,
+        uri: Uri?,
+        file: File?,
+        displayName: String,
         outFile: File,
         opt: ConvertOptions,
         onProgress: (Float, String) -> Unit
     ): ConvertStats {
         val t0 = System.nanoTime()
-        val ch = pcmIn.channels
         val cores = Runtime.getRuntime().availableProcessors()
-        val hwDesc = if (opt.hwAccel) {
-            "ARM64 硬件 FMA + ${min(cores, max(1, ch))} 核并行"
-        } else {
-            "标准单线程模式"
+
+        var inRate = 0
+        var targetPcmRate = 0
+        var L = 32
+        var actualDsdRate = 0
+        var ch = 2
+        var estInFrames = 0L
+        var inFramesSeen = 0L
+        var pcmFramesProcessed = 0L
+
+        var writer: DsfWriter? = null
+        var resampler: StreamingResampler? = null
+        var jmChannels: Array<Jm21Channel>? = null
+        var firChannels: Array<FirChannel>? = null
+        var dithBuf: DoubleArray? = null
+        var dithPos = 0
+        var blk: Array<ByteArray>? = null
+        var bytePos: IntArray? = null
+        var lastUiMs = 0L
+
+        val kDspBlk = 2048 // small bounded working block: 2048 * 32 * 8B = 512 KB/ch!
+
+        val consumePcmBlock: suspend (DoubleArray, Int) -> Unit = { buf, n ->
+            if (n > 0) {
+                val w = writer!!
+                val bArr = blk!!
+                val bPos = bytePos!!
+                var offset = 0
+                while (offset < n) {
+                    val take = min(kDspBlk, n - offset)
+                    val packedPerCh: List<ByteArray> = if (opt.useJm21) {
+                        val jms = jmChannels!!
+                        if (opt.hwAccel && ch >= 2) {
+                            coroutineScope {
+                                (0 until ch).map { c ->
+                                    async(Dispatchers.Default) {
+                                        val slice = DoubleArray(take) { k -> buf[(offset + k) * ch + c] }
+                                        jms[c].processBlock(slice, take)
+                                    }
+                                }.awaitAll()
+                            }
+                        } else {
+                            (0 until ch).map { c ->
+                                val slice = DoubleArray(take) { k -> buf[(offset + k) * ch + c] }
+                                jms[c].processBlock(slice, take)
+                            }
+                        }
+                    } else {
+                        val firs = firChannels!!
+                        val dBuf = dithBuf!!
+                        val curDith = dithPos
+                        val res = if (opt.hwAccel && ch >= 2) {
+                            coroutineScope {
+                                (0 until ch).map { c ->
+                                    async(Dispatchers.Default) {
+                                        firs[c].processBlock(buf, offset, take, ch, c, dBuf, curDith)
+                                    }
+                                }.awaitAll()
+                            }
+                        } else {
+                            (0 until ch).map { c ->
+                                firs[c].processBlock(buf, offset, take, ch, c, dBuf, curDith)
+                            }
+                        }
+                        dithPos = ((curDith.toLong() + take.toLong() * L.toLong()) % dBuf.size.toLong()).toInt()
+                        res
+                    }
+
+                    val nBytes = packedPerCh[0].size
+                    for (b in 0 until nBytes) {
+                        for (c in 0 until ch) {
+                            bArr[c][bPos[c]++] = packedPerCh[c][b]
+                            if (bPos[c] == 4096) {
+                                w.writeBlock(bArr[c])
+                                bArr[c].fill(0)
+                                bPos[c] = 0
+                            }
+                        }
+                    }
+                    offset += take
+                    pcmFramesProcessed += take.toLong()
+                }
+            }
         }
-
-        var level = 0
-        var v = 64
-        while (v < opt.dsdRateMult && level < 3) { v = v shl 1; level++ }
-        val dsdRate = 2822400 shl level
-        val L = if (opt.useJm21) 32 else opt.dsdRateMult
-        val targetPcmRate = if (opt.useJm21) {
-            dsdRate / 32
-        } else {
-            // Plan 44.1kHz base rate
-            44100
-        }
-
-        val pcm = if (pcmIn.sampleRate != targetPcmRate) {
-            onProgress(0.05f, "正在重采样 ${pcmIn.sampleRate} Hz → $targetPcmRate Hz…")
-            resamplePcm(pcmIn, targetPcmRate, opt.hwAccel)
-        } else {
-            pcmIn
-        }
-
-        val frames = pcm.samples.size / ch
-        val actualDsdRate = pcm.sampleRate * L
-        val dsdSamplesPerCh = frames.toLong() * L.toLong()
-
-        val writer = DsfWriter(outFile, ch, actualDsdRate, bitOrderMsbFirst = opt.useJm21)
-        val blk = Array(ch) { ByteArray(4096) }
-        val bytePos = IntArray(ch)
-        val kBlk = 4096
 
         try {
-            if (opt.useJm21) {
-                val coresCh = Array(ch) { Jm21Channel(opt.jm21Mode, opt.hwAccel) }
-                var i = 0
-                while (i < frames) {
-                    val n = min(kBlk, frames - i)
-                    val packedPerCh: List<ByteArray> = if (opt.hwAccel && ch >= 2) {
-                        coroutineScope {
-                            (0 until ch).map { c ->
-                                async(Dispatchers.Default) {
-                                    val slice = DoubleArray(n) { k -> pcm.samples[(i + k) * ch + c] }
-                                    coresCh[c].processBlock(slice, n)
-                                }
-                            }.awaitAll()
-                        }
-                    } else {
-                        (0 until ch).map { c ->
-                            val slice = DoubleArray(n) { k -> pcm.samples[(i + k) * ch + c] }
-                            coresCh[c].processBlock(slice, n)
-                        }
-                    }
-                    val nBytes = packedPerCh[0].size
-                    for (b in 0 until nBytes) {
-                        for (c in 0 until ch) {
-                            blk[c][bytePos[c]++] = packedPerCh[c][b]
-                            if (bytePos[c] == 4096) {
-                                writer.writeBlock(blk[c])
-                                blk[c].fill(0)
-                                bytePos[c] = 0
-                            }
-                        }
-                    }
-                    i += n
-                    val prog = 0.10f + 0.88f * (i.toFloat() / max(1, frames).toFloat())
-                    onProgress(prog, "JM21 声音炼金中… ${(prog * 100).toInt()}%")
+            val onHeader: suspend (AudioHeader) -> Unit = { hdr ->
+                inRate = hdr.sampleRate
+                ch = hdr.channels
+                estInFrames = hdr.estimatedFrames
+
+                if (opt.useJm21) {
+                    var level = 0
+                    var v = 64
+                    while (v < opt.dsdRateMult && level < 3) { v = v shl 1; level++ }
+                    actualDsdRate = 2822400 shl level
+                    L = 32
+                    targetPcmRate = actualDsdRate / 32
+                } else {
+                    val planned = planFirRate(inRate, opt.dsdRateMult)
+                    targetPcmRate = planned.first
+                    L = planned.second
+                    actualDsdRate = targetPcmRate * L
                 }
-            } else {
-                val firCh = Array(ch) { FirChannel(L, 16, 0.90, 9.0) }
-                val dithBuf = buildDitherBuffer()
-                var dithPos = 0
-                var i = 0
-                while (i < frames) {
-                    val n = min(kBlk, frames - i)
-                    val curDith = dithPos
-                    val packedPerCh: List<ByteArray> = if (opt.hwAccel && ch >= 2) {
-                        coroutineScope {
-                            (0 until ch).map { c ->
-                                async(Dispatchers.Default) {
-                                    firCh[c].processBlock(pcm.samples, i, n, ch, c, dithBuf, curDith)
-                                }
-                            }.awaitAll()
-                        }
+
+                if (inRate != targetPcmRate) {
+                    resampler = StreamingResampler(inRate, targetPcmRate, ch, 32)
+                }
+                if (opt.useJm21) {
+                    jmChannels = Array(ch) { Jm21Channel(opt.jm21Mode, opt.hwAccel) }
+                } else {
+                    firChannels = Array(ch) { FirChannel(L, 16, 0.90, 9.0) }
+                    dithBuf = buildDitherBuffer()
+                }
+                blk = Array(ch) { ByteArray(4096) }
+                bytePos = IntArray(ch)
+                writer = DsfWriter(outFile, ch, actualDsdRate)
+                onProgress(0.02f, "开始流式转换 → DSD${opt.dsdRateMult}…")
+            }
+
+            val onChunk: suspend (DoubleArray, Int) -> Unit = { chunk, nFrames ->
+                inFramesSeen += nFrames.toLong()
+                val rs = resampler
+                if (rs != null) {
+                    rs.push(chunk, nFrames, kDspBlk, consumePcmBlock)
+                } else {
+                    consumePcmBlock(chunk, nFrames)
+                }
+                val now = System.currentTimeMillis()
+                if (now - lastUiMs >= 120L) {
+                    lastUiMs = now
+                    val p = if (estInFrames > 0L) {
+                        min(0.98f, (inFramesSeen.toFloat() / estInFrames.toFloat()))
                     } else {
-                        (0 until ch).map { c ->
-                            firCh[c].processBlock(pcm.samples, i, n, ch, c, dithBuf, curDith)
-                        }
+                        0.5f
                     }
-                    dithPos = ((curDith.toLong() + n.toLong() * L.toLong()) % dithBuf.size.toLong()).toInt()
-                    val nBytes = packedPerCh[0].size
-                    for (b in 0 until nBytes) {
-                        for (c in 0 until ch) {
-                            blk[c][bytePos[c]++] = packedPerCh[c][b]
-                            if (bytePos[c] == 4096) {
-                                writer.writeBlock(blk[c])
-                                blk[c].fill(0)
-                                bytePos[c] = 0
-                            }
-                        }
-                    }
-                    i += n
-                    val prog = 0.10f + 0.88f * (i.toFloat() / max(1, frames).toFloat())
-                    onProgress(prog, "FIR 升频转换中… ${(prog * 100).toInt()}%")
+                    val stage = if (opt.useJm21) "JM21 DSD${opt.dsdRateMult} 炼金中" else "FIR DSD${opt.dsdRateMult} 升频中"
+                    onProgress(p, "$stage… ${(p * 100).toInt()}%")
                 }
             }
 
-            for (c in 0 until ch) {
-                if (bytePos[c] > 0) writer.writeBlock(blk[c])
+            if (file != null) {
+                AudioDecoder.streamDecodeFile(file, onHeader, onChunk)
+            } else {
+                AudioDecoder.streamDecode(context!!, uri!!, displayName, onHeader, onChunk)
             }
-            writer.finish(dsdSamplesPerCh)
+
+            resampler?.finish(kDspBlk, consumePcmBlock)
+
+            val w = writer ?: throw IllegalStateException("未能解码出任何音频帧")
+            val bArr = blk!!
+            val bPos = bytePos!!
+            for (c in 0 until ch) {
+                if (bPos[c] > 0) w.writeBlock(bArr[c])
+            }
+            w.finish(pcmFramesProcessed * L.toLong())
         } catch (t: Throwable) {
-            writer.closeQuietly()
+            writer?.closeQuietly()
             throw t
         }
 
         val elapsed = (System.nanoTime() - t0) / 1e9
+        val hwDesc = if (opt.hwAccel) {
+            "ARM64 硬件 FMA + ${min(cores, max(1, ch))} 核并行 (流式低内存)"
+        } else {
+            "标准单线程模式 (流式低内存)"
+        }
         onProgress(1.0f, "炼制完成")
         return ConvertStats(
-            inRate = pcmIn.sampleRate,
-            pcmRate = pcm.sampleRate,
+            inRate = inRate,
+            pcmRate = targetPcmRate,
             dsdRate = actualDsdRate,
             channels = ch,
-            frames = frames.toLong(),
+            frames = pcmFramesProcessed,
             outBytes = outFile.length(),
-            audioSeconds = frames.toDouble() / pcm.sampleRate.toDouble(),
+            audioSeconds = if (targetPcmRate > 0) pcmFramesProcessed.toDouble() / targetPcmRate.toDouble() else 0.0,
             elapsedSeconds = elapsed,
             hwInfo = hwDesc
         )
