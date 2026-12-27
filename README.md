@@ -65,12 +65,12 @@ flac2dsf.exe [options] <in.flac|in.wav> [out.dsf]
 
 ### 4. Android 手机版说明（`android/`）
 
-- **实时全局音频接管 + 外置解码器 Native DSD 直出**：
-  - 基于 Android 10+ `MediaProjection` + `AudioPlaybackCapture` 实时接管其他音乐 App（如网易云音乐、QQ 音乐、B 站、本地播放器等）的音频输出；
-  - 内置原生 C++ ARM64 `liballtodsd_native.so` 实时 DSP 引擎（原生单条 `fmadd` 硬件指令 + 左右声道双线程并行 + 流式多相重采样）；
-  - 通过 Android USB Host API + Linux `usbdevfs` 异步等时传输（Isochronous URB）独占接管外置 USB DAC（小尾巴/便携耳放），支持 **Native DSD (`DSD_U32_BE` / `DSD_U32_LE`)** 与 **DoP v1.1**，内置一键 DAC UAC2 描述符探测诊断；
-- **全离线本机流式转 DSF**：支持将手机本地 **FLAC / WAV / MP3 / M4A / AAC / OGG** 离线转为标准 `.dsf`（峰值内存 < 35 MB，自动导出至 `Download/AllToDSD/`）；
-- **默认推荐 DSD256**：默认选中 **DSD256 (11.2 MHz)**（DSD64 底噪较高，不推荐），实测荣耀 Magic4 真机离线转 DSD256 可达 **2.6× 实时**。
+- **① 零 SRC 母带直通播放（100% 绕过 Android 系统重采样）**：
+  - 原生 C++ `liballtodsd_native.so` 通过 POSIX `mmap` 直接解码本地 **16/24/32-bit 无损 FLAC / WAV**，**完全绕过 Android AudioFlinger 系统重采样与 MediaCodec 16-bit 截断**；
+  - 64-bit 双精度原始 PCM 经 ARM64 原生 `fmadd` 硬件指令实时转为 **JM21 DSD256/128/512/64**，再由 Linux `usbdevfs` 异步等时 URB 以 **Native DSD (`DSD_U32_BE` / `DSD_U32_LE`)** 或 **DoP v1.1** 独占直出至外置 USB 解码器；
+- **② 全局接管其他应用音频输出**：
+  - 基于 Android 10+ `MediaProjection` + `AudioPlaybackCapture` 实时捕获网易云音乐、QQ 音乐、B 站、本地播放器等应用的 32-bit 浮点音频流，支持优先协商设备原生 / 高解析捕获采样率（44.1 / 48 / 96 / 192 kHz），实时转 Native DSD 直出外置解码器；
+- **③ 全离线本机流式转 `.dsf`**：支持手机本地 FLAC / WAV / MP3 / M4A / AAC / OGG 离线流式转换（峰值内存 < 35 MB，自动导出至 `Download/AllToDSD/`），默认推荐 **DSD256 (11.2 MHz)**。
 
 </details>
 

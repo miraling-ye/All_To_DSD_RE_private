@@ -15,10 +15,13 @@ public:
     void init(int inRate, int channels, int dsdMult, int jm21Mode, bool useJm21);
 
     // Feed interleaved float PCM frames (`inFrames * channels` floats).
-    // Appends packed DSD bytes into `outLeft` and `outRight` (MSB-first for JM21,
-    // LSB-first for generic FIR). Returns number of packed bytes produced per channel.
     size_t process(const float* pcmInterleaved, size_t inFrames,
                    std::vector<uint8_t>& outLeft, std::vector<uint8_t>& outRight);
+
+    // Feed interleaved 64-bit double PCM frames directly (zero float truncation,
+    // used by zero-SRC native FLAC/WAV direct USB player).
+    size_t processDouble(const double* pcmInterleaved, size_t inFrames,
+                         std::vector<uint8_t>& outLeft, std::vector<uint8_t>& outRight);
 
     int targetDsdRate() const { return dsdRate_; }
     int targetPcmRate() const { return targetPcmRate_; }
@@ -37,6 +40,8 @@ private:
         void init(int inRate, int outRate, int channels);
         void push(const float* inInterleaved, size_t nFrames,
                   std::vector<double>& outCh0, std::vector<double>& outCh1);
+        void pushDouble(const double* inInterleaved, size_t nFrames,
+                        std::vector<double>& outCh0, std::vector<double>& outCh1);
     };
 
     struct Jm21Ch {

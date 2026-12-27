@@ -4,6 +4,7 @@ package com.miraling.alltodsd
  * JNI bridge to liballtodsd_native.so:
  * - ARM64 native hardware-FMA realtime All-To-DSD DSP engine
  * - Direct Linux usbdevfs Isochronous UAC2 Native DSD / DoP USB DAC output driver
+ * - Zero-SRC Bit-Perfect native FLAC/WAV direct USB DSD player (bypasses Android AudioFlinger & MediaCodec)
  */
 object NativeAudioBridge {
     init {
@@ -20,7 +21,7 @@ object NativeAudioBridge {
         dsdMult: Int,
         jm21Mode: Int,
         useJm21: Boolean,
-        wireFmt: Int // 0 = Native DSD_U32_BE, 1 = Native DSD_U32_LE, 2 = DoP v1.1
+        wireFmt: Int
     ): String
 
     external fun nativeFeedPcmFloat(pcm: FloatArray, frames: Int): Int
@@ -28,4 +29,22 @@ object NativeAudioBridge {
     external fun nativeGetStats(): String
 
     external fun nativeStopRealtime()
+
+    external fun nativeStartDirectPlay(
+        fileFd: Int,
+        usbFd: Int,
+        rawDescriptors: ByteArray,
+        dsdMult: Int,
+        jm21Mode: Int,
+        useJm21: Boolean,
+        wireFmt: Int
+    ): String
+
+    external fun nativeToggleDirectPause(): Boolean
+
+    external fun nativeIsDirectRunning(): Boolean
+
+    external fun nativeGetDirectStats(): String
+
+    external fun nativeStopDirectPlay()
 }

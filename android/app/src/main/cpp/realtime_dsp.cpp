@@ -174,6 +174,74 @@ void RealtimeDsdEngine::StreamResampler::push(
     }
 }
 
+void RealtimeDsdEngine::StreamResampler::pushDouble(
+    const double* inInterleaved, size_t nFrames,
+    std::vector<double>& outCh0, std::vector<double>& outCh1)
+{
+    outCh0.clear();
+    outCh1.clear();
+    if (nFrames == 0) return;
+
+    if (bypass) {
+        outCh0.resize(nFrames);
+        outCh1.resize(nFrames);
+        if (ch >= 2) {
+            for (size_t i = 0; i < nFrames; ++i) {
+                outCh0[i] = inInterleaved[i * (size_t)ch];
+                outCh1[i] = inInterleaved[i * (size_t)ch + 1];
+            }
+        } else {
+            for (size_t i = 0; i < nFrames; ++i) {
+                double v = inInterleaved[i];
+                outCh0[i] = v;
+                outCh1[i] = v;
+            }
+        }
+        return;
+    }
+
+    const size_t estOut = (size_t)(((int64_t)nFrames * L) / M) + 16;
+    outCh0.reserve(estOut);
+    outCh1.reserve(estOut);
+
+    double* __restrict ringPtr = ring.data();
+    const double* __restrict cPtr = c.data();
+    const int mask = T - 1;
+
+    for (size_t i = 0; i < nFrames; ++i) {
+        const size_t slot = ((size_t)nIn & (size_t)mask) << 1;
+        if (ch >= 2) {
+            ringPtr[slot]     = inInterleaved[i * (size_t)ch];
+            ringPtr[slot + 1] = inInterleaved[i * (size_t)ch + 1];
+        } else {
+            double v = inInterleaved[i];
+            ringPtr[slot]     = v;
+            ringPtr[slot + 1] = v;
+        }
+        ++nIn;
+        for (;;) {
+            const int64_t a = k * (int64_t)M + (int64_t)D;
+            const int64_t q = a / (int64_t)L;
+            if (q >= nIn) break;
+            const int r = (int)(a - q * (int64_t)L);
+            const double* __restrict cc = cPtr + (size_t)r * (size_t)T;
+            const int jhi = (q < (int64_t)(T - 1)) ? (int)q : (T - 1);
+            double s0 = 0.0, s1 = 0.0;
+            int idx = (int)(q - jhi);
+            for (int j = jhi; j >= 0; --j) {
+                const double w = cc[j];
+                const size_t rOff = ((size_t)idx & (size_t)mask) << 1;
+                s0 += w * ringPtr[rOff];
+                s1 += w * ringPtr[rOff + 1];
+                ++idx;
+            }
+            outCh0.push_back(s0);
+            outCh1.push_back(s1);
+            ++k;
+        }
+    }
+}
+
 void RealtimeDsdEngine::Jm21Ch::init(int mode) {
     std::memset(st, 0, sizeof(st));
     std::memset(qs, 0, sizeof(qs));
@@ -395,6 +463,30 @@ size_t RealtimeDsdEngine::process(
     if (n <= 0) return 0;
 
     // Parallel L & R channel processing on ARM64 multi-core
+    if (useJm21_) {
+        std::thread tR([&]() { jm_[1].processBlock(tmpCh1_.data(), n, outRight); });
+        jm_[0].processBlock(tmpCh0_.data(), n, outLeft);
+        tR.join();
+    } else {
+        std::thread tR([&]() { fir_[1].processBlock(tmpCh1_.data(), n, outRight); });
+        fir_[0].processBlock(tmpCh0_.data(), n, outLeft);
+        tR.join();
+    }
+    return std::min(outLeft.size(), outRight.size());
+}
+
+size_t RealtimeDsdEngine::processDouble(
+    const double* pcmInterleaved, size_t inFrames,
+    std::vector<uint8_t>& outLeft, std::vector<uint8_t>& outRight)
+{
+    outLeft.clear();
+    outRight.clear();
+    if (!pcmInterleaved || inFrames == 0) return 0;
+
+    resampler_.pushDouble(pcmInterleaved, inFrames, tmpCh0_, tmpCh1_);
+    const int n = (int)tmpCh0_.size();
+    if (n <= 0) return 0;
+
     if (useJm21_) {
         std::thread tR([&]() { jm_[1].processBlock(tmpCh1_.data(), n, outRight); });
         jm_[0].processBlock(tmpCh0_.data(), n, outLeft);

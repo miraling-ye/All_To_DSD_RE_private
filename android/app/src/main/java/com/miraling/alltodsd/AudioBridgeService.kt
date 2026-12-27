@@ -12,22 +12,28 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.media.AudioAttributes
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioPlaybackCaptureConfiguration
 import android.media.AudioRecord
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
+import android.net.Uri
 import android.os.Build
 import android.os.IBinder
+import android.os.ParcelFileDescriptor
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 
 /**
- * Foreground service that intercepts playback audio from other Android apps via
- * MediaProjection + AudioPlaybackCaptureConfiguration (Android 10+), processes
- * the live PCM stream through native C++ ARM64 All-To-DSD, and streams Native DSD
- * (or DoP) exclusively to the attached external USB DAC via usbdevfs ISO URBs.
+ * Foreground service powering two real-time Native USB DSD modes:
+ * 1. Direct Zero-SRC Playback (ACTION_START_DIRECT):
+ *    Reads lossless FLAC/WAV via POSIX mmap directly in C++, completely bypassing
+ *    Android AudioFlinger SRC & MediaCodec 16-bit truncation -> ARM64 All To DSD -> USB Native DSD.
+ * 2. Global App Audio Capture (ACTION_START):
+ *    Captures other apps' playback via MediaProjection + AudioPlaybackCaptureConfiguration
+ *    using 32-bit float PCM at the highest/native sample rate accepted by the device.
  */
 class AudioBridgeService : Service() {
 
@@ -36,23 +42,29 @@ class AudioBridgeService : Service() {
         private const val CHANNEL_ID = "alltodsd_realtime_bridge"
         private const val NOTIF_ID = 1001
 
-        const val ACTION_START = "com.miraling.alltodsd.ACTION_START_BRIDGE"
-        const val ACTION_STOP  = "com.miraling.alltodsd.ACTION_STOP_BRIDGE"
+        const val ACTION_START        = "com.miraling.alltodsd.ACTION_START_BRIDGE"
+        const val ACTION_START_DIRECT = "com.miraling.alltodsd.ACTION_START_DIRECT"
+        const val ACTION_TOGGLE_PAUSE = "com.miraling.alltodsd.ACTION_TOGGLE_PAUSE"
+        const val ACTION_STOP         = "com.miraling.alltodsd.ACTION_STOP_BRIDGE"
 
-        const val EXTRA_RESULT_CODE = "result_code"
-        const val EXTRA_RESULT_DATA = "result_data"
-        const val EXTRA_DSD_MULT    = "dsd_mult"
-        const val EXTRA_JM21_MODE   = "jm21_mode"
-        const val EXTRA_USE_JM21    = "use_jm21"
-        const val EXTRA_WIRE_FMT    = "wire_fmt"
+        const val EXTRA_RESULT_CODE  = "result_code"
+        const val EXTRA_RESULT_DATA  = "result_data"
+        const val EXTRA_FILE_URI     = "file_uri"
+        const val EXTRA_DSD_MULT     = "dsd_mult"
+        const val EXTRA_JM21_MODE    = "jm21_mode"
+        const val EXTRA_USE_JM21     = "use_jm21"
+        const val EXTRA_WIRE_FMT     = "wire_fmt"
+        const val EXTRA_CAPTURE_RATE = "capture_rate" // 0 = auto-native, or 44100/48000/96000/192000
 
         val isRunning = AtomicBoolean(false)
-        @Volatile var lastStatus: String = "未启动实时音频接管"
+        val isDirectMode = AtomicBoolean(false)
+        @Volatile var lastStatus: String = "未启动实时音频输出"
     }
 
     private var mediaProjection: MediaProjection? = null
     private var audioRecord: AudioRecord? = null
     private var openedDac: UsbDacManager.OpenedDac? = null
+    private var openedFilePfd: ParcelFileDescriptor? = null
     private var workerThread: Thread? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -60,12 +72,32 @@ class AudioBridgeService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
-                stopBridge()
+                stopAll()
                 stopSelf()
                 return START_NOT_STICKY
             }
+            ACTION_TOGGLE_PAUSE -> {
+                if (isDirectMode.get()) {
+                    NativeAudioBridge.nativeToggleDirectPause()
+                }
+                return START_NOT_STICKY
+            }
+            ACTION_START_DIRECT -> {
+                startForegroundCompat("正在启动零 SRC 母带直通 Native DSD…", forProjection = false)
+                val uriStr = intent.getStringExtra(EXTRA_FILE_URI)
+                val dsdMult = intent.getIntExtra(EXTRA_DSD_MULT, 256)
+                val jm21Mode = intent.getIntExtra(EXTRA_JM21_MODE, 0)
+                val useJm21 = intent.getBooleanExtra(EXTRA_USE_JM21, true)
+                val wireFmt = intent.getIntExtra(EXTRA_WIRE_FMT, 0)
+                if (uriStr.isNullOrEmpty()) {
+                    lastStatus = "错误：未指定要直通播放的无损音频文件"
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
+                startDirectPlayback(Uri.parse(uriStr), dsdMult, jm21Mode, useJm21, wireFmt)
+            }
             ACTION_START -> {
-                startForegroundCompat("正在初始化实时 All To DSD 音频接管…")
+                startForegroundCompat("正在初始化实时 All To DSD 音频接管…", forProjection = true)
                 val code = intent.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED)
                 val data = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     intent.getParcelableExtra(EXTRA_RESULT_DATA, Intent::class.java)
@@ -77,6 +109,7 @@ class AudioBridgeService : Service() {
                 val jm21Mode = intent.getIntExtra(EXTRA_JM21_MODE, 0)
                 val useJm21 = intent.getBooleanExtra(EXTRA_USE_JM21, true)
                 val wireFmt = intent.getIntExtra(EXTRA_WIRE_FMT, 0)
+                val reqCaptureRate = intent.getIntExtra(EXTRA_CAPTURE_RATE, 0)
 
                 if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
                     lastStatus = "错误：接管其他应用音频需要 Android 10 及以上系统"
@@ -88,17 +121,17 @@ class AudioBridgeService : Service() {
                     stopSelf()
                     return START_NOT_STICKY
                 }
-                startBridge(code, data, dsdMult, jm21Mode, useJm21, wireFmt)
+                startBridge(code, data, dsdMult, jm21Mode, useJm21, wireFmt, reqCaptureRate)
             }
         }
         return START_NOT_STICKY
     }
 
-    private fun startForegroundCompat(text: String) {
+    private fun startForegroundCompat(text: String, forProjection: Boolean) {
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (nm.getNotificationChannel(CHANNEL_ID) == null) {
             nm.createNotificationChannel(
-                NotificationChannel(CHANNEL_ID, "实时 DSD 音频接管", NotificationManager.IMPORTANCE_LOW)
+                NotificationChannel(CHANNEL_ID, "实时 DSD 音频输出", NotificationManager.IMPORTANCE_LOW)
             )
         }
         val stopIntent = Intent(this, AudioBridgeService::class.java).setAction(ACTION_STOP)
@@ -110,23 +143,104 @@ class AudioBridgeService : Service() {
             this, 0, Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        val notif: Notification = NotificationCompat.Builder(this, CHANNEL_ID)
+        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle("星泠的魔法铺 · 实时 DSD 音频接管")
+            .setContentTitle(if (forProjection) "星泠的魔法铺 · 全局实时 DSD 接管" else "星泠的魔法铺 · 零 SRC 母带直通 DSD")
             .setContentText(text)
             .setOngoing(true)
             .setContentIntent(openPi)
-            .addAction(0, "停止接管", stopPi)
-            .build()
+        if (!forProjection) {
+            val pausePi = PendingIntent.getService(
+                this, 2, Intent(this, AudioBridgeService::class.java).setAction(ACTION_TOGGLE_PAUSE),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            builder.addAction(0, "暂停/继续", pausePi)
+        }
+        builder.addAction(0, "停止", stopPi)
+        val notif: Notification = builder.build()
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(
-                NOTIF_ID, notif,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION or
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
-            )
+            val fgsType = if (forProjection) {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+            } else {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+            }
+            startForeground(NOTIF_ID, notif, fgsType)
         } else {
             startForeground(NOTIF_ID, notif)
+        }
+    }
+
+    private fun startDirectPlayback(
+        uri: Uri,
+        dsdMult: Int,
+        jm21Mode: Int,
+        useJm21: Boolean,
+        wireFmt: Int
+    ) {
+        stopAll()
+        try {
+            val dacs = UsbDacManager.findAudioDacs(this)
+            val dac = dacs.firstOrNull { UsbDacManager.hasPermission(this, it) }
+            if (dac == null) {
+                lastStatus = "错误：未检测到已授权的外置 USB 解码器，请先点击「扫描/探测 DAC」授权"
+                stopSelf()
+                return
+            }
+            val opened = UsbDacManager.openExclusive(this, dac)
+            if (opened == null) {
+                lastStatus = "错误：无法独占打开外置解码器 ${UsbDacManager.deviceLabel(dac)}"
+                stopSelf()
+                return
+            }
+            openedDac = opened
+
+            val pfd = contentResolver.openFileDescriptor(uri, "r")
+            if (pfd == null) {
+                lastStatus = "错误：无法打开所选音频文件描述符"
+                stopAll()
+                stopSelf()
+                return
+            }
+            openedFilePfd = pfd
+
+            val res = NativeAudioBridge.nativeStartDirectPlay(
+                pfd.fd, opened.fd, opened.rawDescriptors,
+                dsdMult, jm21Mode, useJm21, wireFmt
+            )
+            if (res.startsWith("ERROR:")) {
+                lastStatus = res
+                stopAll()
+                stopSelf()
+                return
+            }
+
+            isDirectMode.set(true)
+            isRunning.set(true)
+            lastStatus = res
+            startForegroundCompat("零 SRC 直通播放中 · DSD$dsdMult", forProjection = false)
+            Log.i(TAG, "Direct zero-SRC playback started: $res")
+
+            // Watcher thread to auto-stop service cleanly when track finishes
+            workerThread = thread(start = true, name = "AllToDSD-DirectWatch") {
+                try {
+                    while (isRunning.get() && NativeAudioBridge.nativeIsDirectRunning()) {
+                        Thread.sleep(300)
+                    }
+                } catch (_: InterruptedException) {
+                } finally {
+                    if (isRunning.get()) {
+                        lastStatus = "✦ 零 SRC 直通播放已完成"
+                        stopAll()
+                        stopSelf()
+                    }
+                }
+            }
+        } catch (t: Throwable) {
+            Log.e(TAG, "Direct playback failed", t)
+            lastStatus = "直通播放失败：${t.javaClass.simpleName}: ${t.message}"
+            stopAll()
+            stopSelf()
         }
     }
 
@@ -137,12 +251,12 @@ class AudioBridgeService : Service() {
         dsdMult: Int,
         jm21Mode: Int,
         useJm21: Boolean,
-        wireFmt: Int
+        wireFmt: Int,
+        reqCaptureRate: Int
     ) {
-        stopBridge()
+        stopAll()
 
         try {
-            // 1. Exclusively open authorized USB DAC
             val dacs = UsbDacManager.findAudioDacs(this)
             val dac = dacs.firstOrNull { UsbDacManager.hasPermission(this, it) }
             if (dac == null) {
@@ -158,20 +272,6 @@ class AudioBridgeService : Service() {
             }
             openedDac = opened
 
-            // 2. Start native C++ ARM64 DSP + UAC2 Native DSD USB streamer
-            val captureRate = 48000
-            val startRes = NativeAudioBridge.nativeStartRealtime(
-                opened.fd, opened.rawDescriptors,
-                captureRate, 2, dsdMult, jm21Mode, useJm21, wireFmt
-            )
-            if (startRes.startsWith("ERROR:")) {
-                lastStatus = startRes
-                stopBridge()
-                stopSelf()
-                return
-            }
-
-            // 3. Configure MediaProjection + AudioPlaybackCapture to capture other apps' audio
             val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
             val mp = mpm.getMediaProjection(resultCode, resultData)
             mediaProjection = mp
@@ -182,49 +282,82 @@ class AudioBridgeService : Service() {
                 .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
                 .build()
 
-            val fmt = AudioFormat.Builder()
-                .setEncoding(AudioFormat.ENCODING_PCM_FLOAT)
-                .setSampleRate(captureRate)
-                .setChannelMask(AudioFormat.CHANNEL_IN_STEREO)
-                .build()
+            // Probe device's native output sample rate and try requested hi-res/native rate first
+            // to minimize Android AudioFlinger resampling.
+            val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            val nativeSysRate = am.getProperty(AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE)?.toIntOrNull() ?: 48000
+            val candidateRates = linkedSetOf<Int>().apply {
+                if (reqCaptureRate > 0) add(reqCaptureRate)
+                add(nativeSysRate)
+                add(48000)
+                add(44100)
+            }
 
-            val minBuf = AudioRecord.getMinBufferSize(
-                captureRate, AudioFormat.CHANNEL_IN_STEREO, AudioFormat.ENCODING_PCM_FLOAT
-            )
-            val bufBytes = maxOf(minBuf * 2, 1024 * 2 * 4)
+            var rec: AudioRecord? = null
+            var chosenRate = 48000
+            for (rate in candidateRates) {
+                try {
+                    val minBuf = AudioRecord.getMinBufferSize(
+                        rate, AudioFormat.CHANNEL_IN_STEREO, AudioFormat.ENCODING_PCM_FLOAT
+                    )
+                    if (minBuf <= 0) continue
+                    val fmt = AudioFormat.Builder()
+                        .setEncoding(AudioFormat.ENCODING_PCM_FLOAT)
+                        .setSampleRate(rate)
+                        .setChannelMask(AudioFormat.CHANNEL_IN_STEREO)
+                        .build()
+                    val candidate = AudioRecord.Builder()
+                        .setAudioFormat(fmt)
+                        .setBufferSizeInBytes(maxOf(minBuf * 2, 1024 * 2 * 4))
+                        .setAudioPlaybackCaptureConfig(captureConfig)
+                        .build()
+                    if (candidate.state == AudioRecord.STATE_INITIALIZED) {
+                        rec = candidate
+                        chosenRate = rate
+                        break
+                    } else {
+                        candidate.release()
+                    }
+                } catch (_: Exception) {
+                }
+            }
 
-            val rec = AudioRecord.Builder()
-                .setAudioFormat(fmt)
-                .setBufferSizeInBytes(bufBytes)
-                .setAudioPlaybackCaptureConfig(captureConfig)
-                .build()
-
-            if (rec.state != AudioRecord.STATE_INITIALIZED) {
+            if (rec == null) {
                 lastStatus = "错误：AudioRecord 实时捕获初始化失败"
-                stopBridge()
+                stopAll()
                 stopSelf()
                 return
             }
             audioRecord = rec
 
-            isRunning.set(true)
-            lastStatus = "运行中：$startRes"
-            startForegroundCompat(startRes)
-            Log.i(TAG, "Realtime DSD bridge started: $startRes")
+            val startRes = NativeAudioBridge.nativeStartRealtime(
+                opened.fd, opened.rawDescriptors,
+                chosenRate, 2, dsdMult, jm21Mode, useJm21, wireFmt
+            )
+            if (startRes.startsWith("ERROR:")) {
+                lastStatus = startRes
+                stopAll()
+                stopSelf()
+                return
+            }
 
-            // 4. Dedicated high-priority audio pump thread
+            isDirectMode.set(false)
+            isRunning.set(true)
+            val rateNote = "捕获 ${chosenRate} Hz (32-bit float) → $startRes"
+            lastStatus = "运行中：$rateNote"
+            startForegroundCompat(rateNote, forProjection = true)
+            Log.i(TAG, "Realtime DSD bridge started: $rateNote")
+
             workerThread = thread(start = true, name = "AllToDSD-Pump", priority = Thread.MAX_PRIORITY) {
-                val framesPerChunk = 512 // ~10.6 ms latency @ 48 kHz
+                val framesPerChunk = 512
                 val pcmBuf = FloatArray(framesPerChunk * 2)
                 try {
                     rec.startRecording()
                     while (isRunning.get()) {
                         val readFloats = rec.read(pcmBuf, 0, pcmBuf.size, AudioRecord.READ_BLOCKING)
                         if (readFloats > 0) {
-                            val frames = readFloats / 2
-                            NativeAudioBridge.nativeFeedPcmFloat(pcmBuf, frames)
+                            NativeAudioBridge.nativeFeedPcmFloat(pcmBuf, readFloats / 2)
                         } else if (readFloats < 0) {
-                            Log.w(TAG, "AudioRecord.read returned $readFloats")
                             break
                         }
                     }
@@ -238,30 +371,34 @@ class AudioBridgeService : Service() {
         } catch (t: Throwable) {
             Log.e(TAG, "Failed to start bridge", t)
             lastStatus = "启动失败：${t.javaClass.simpleName}: ${t.message}"
-            stopBridge()
+            stopAll()
             stopSelf()
         }
     }
 
-    private fun stopBridge() {
+    private fun stopAll() {
         isRunning.set(false)
+        isDirectMode.set(false)
         try { audioRecord?.stop() } catch (_: Exception) {}
-        try { workerThread?.join(1500) } catch (_: Exception) {}
+        try { NativeAudioBridge.nativeStopDirectPlay() } catch (_: Exception) {}
+        try { NativeAudioBridge.nativeStopRealtime() } catch (_: Exception) {}
+        val cur = Thread.currentThread()
+        if (workerThread != null && workerThread !== cur) {
+            try { workerThread?.join(1500) } catch (_: Exception) {}
+        }
         workerThread = null
         try { audioRecord?.release() } catch (_: Exception) {}
         audioRecord = null
-        try { NativeAudioBridge.nativeStopRealtime() } catch (_: Exception) {}
         try { openedDac?.close() } catch (_: Exception) {}
         openedDac = null
+        try { openedFilePfd?.close() } catch (_: Exception) {}
+        openedFilePfd = null
         try { mediaProjection?.stop() } catch (_: Exception) {}
         mediaProjection = null
-        if (!lastStatus.startsWith("错误") && !lastStatus.startsWith("启动失败")) {
-            lastStatus = "已停止实时音频接管"
-        }
     }
 
     override fun onDestroy() {
-        stopBridge()
+        stopAll()
         super.onDestroy()
     }
 }

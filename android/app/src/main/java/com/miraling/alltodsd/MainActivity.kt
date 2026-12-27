@@ -54,8 +54,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     private var selectedUri: Uri? = null
-    private var selectedFile: File? = null
     private var selectedName: String = ""
+    private var directUri: Uri? = null
+    private var directName: String = ""
     private var lastOutFile: File? = null
     private var convertJob: Job? = null
 
@@ -64,9 +65,14 @@ class MainActivity : AppCompatActivity() {
     private var statsTickActive = false
 
     private lateinit var tvDacStatus: TextView
+    private lateinit var tvDirectFile: TextView
     private lateinit var tvBridgeStats: TextView
     private lateinit var spWireFmt: Spinner
+    private lateinit var spCaptureRate: Spinner
     private lateinit var btnScanDac: Button
+    private lateinit var btnPickDirect: Button
+    private lateinit var btnDirectPlay: Button
+    private lateinit var btnDirectPause: Button
     private lateinit var btnToggleBridge: Button
 
     private lateinit var tvFileName: TextView
@@ -82,18 +88,32 @@ class MainActivity : AppCompatActivity() {
 
     // DSD256 first & default (DSD64 has an audible noise floor)
     private val rateValues = intArrayOf(256, 128, 512, 64)
+    private val captureRates = intArrayOf(0, 44100, 48000, 96000, 192000)
 
     private val pickAudioLauncher = registerForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
             selectedUri = uri
-            selectedFile = null
             selectedName = queryDisplayName(uri)
             tvFileName.text = "已选择：$selectedName"
             tvResult.text = ""
             btnShare.visibility = View.GONE
             btnConvert.isEnabled = true
+        }
+    }
+
+    private val pickDirectLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            try {
+                contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            } catch (_: Exception) {}
+            directUri = uri
+            directName = queryDisplayName(uri)
+            tvDirectFile.text = "母带直通曲目：$directName"
+            btnDirectPlay.isEnabled = true
         }
     }
 
@@ -139,7 +159,7 @@ class MainActivity : AppCompatActivity() {
         override fun run() {
             if (!statsTickActive) return
             updateBridgeUiState()
-            uiHandler.postDelayed(this, 800)
+            uiHandler.postDelayed(this, 700)
         }
     }
 
@@ -232,25 +252,11 @@ class MainActivity : AppCompatActivity() {
         val cores = Runtime.getRuntime().availableProcessors()
         val abi = Build.SUPPORTED_ABIS.firstOrNull() ?: "ARM"
         root.addView(TextView(this).apply {
-            text = "All To DSD Android · $abi / ${cores} 核 · Native USB DSD + ARM64 FMA"
+            text = "All To DSD Android · $abi / ${cores} 核 · 零 SRC 直通 + Native USB DSD"
             textSize = 12f
             setTextColor(Color.parseColor("#8A6F7D"))
             gravity = Gravity.CENTER
             setPadding(0, 0, 0, dp(16))
-        })
-
-        // Shared DSP Options Card
-        val optCard = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = cardBg()
-            setPadding(dp(16), dp(14), dp(16), dp(14))
-        }
-        optCard.addView(TextView(this).apply {
-            text = "✦ 声音炼金参数（实时接管与离线转换共用）"
-            textSize = 14f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.parseColor("#3D2B35"))
-            setPadding(0, 0, 0, dp(6))
         })
 
         fun addRow(parent: LinearLayout, label: String, spinner: Spinner) {
@@ -262,6 +268,20 @@ class MainActivity : AppCompatActivity() {
             })
             parent.addView(spinner)
         }
+
+        // Card 1: Shared DSP Options
+        val optCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = cardBg()
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+        }
+        optCard.addView(TextView(this).apply {
+            text = "✦ 声音炼金参数（直通 / 接管 / 离线共用）"
+            textSize = 14f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#3D2B35"))
+            setPadding(0, 0, 0, dp(4))
+        })
 
         spEngine = Spinner(this).apply {
             adapter = ArrayAdapter(
@@ -300,30 +320,24 @@ class MainActivity : AppCompatActivity() {
         optCard.addView(cbHwAccel)
         root.addView(optCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(14) })
 
-        // Mode 1 Card: Realtime Global Audio Interception -> External USB DAC Native DSD
+        // Card 2: External USB DAC Native DSD (Zero-SRC Direct + Global App Capture)
         val bridgeCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = cardBg("#FFFDFE", "#E8B7CA")
             setPadding(dp(16), dp(16), dp(16), dp(16))
         }
         bridgeCard.addView(TextView(this).apply {
-            text = "✦ 实时接管应用音频 → 外置解码器 (Native DSD)"
+            text = "✦ 外置 USB 解码器独占直出 (Native DSD)"
             textSize = 15f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.parseColor("#3D2B35"))
-        })
-        bridgeCard.addView(TextView(this).apply {
-            text = "通过系统音频捕获接管其他音乐 App 输出，经原生 C++ ARM64 All To DSD 实时转换后，以 USB UAC2 独占模式直出 Native DSD 至外置小尾巴/解码器。"
-            textSize = 12f
-            setTextColor(Color.parseColor("#7A5E6C"))
-            setPadding(0, dp(4), 0, dp(8))
         })
 
         tvDacStatus = TextView(this).apply {
             text = "正在扫描外置 USB 解码器…"
             textSize = 13f
             setTextColor(Color.parseColor("#4D3944"))
-            setPadding(0, dp(2), 0, dp(8))
+            setPadding(0, dp(6), 0, dp(6))
         }
         bridgeCard.addView(tvDacStatus)
 
@@ -337,37 +351,114 @@ class MainActivity : AppCompatActivity() {
                 )
             )
         }
-        addRow(bridgeCard, "USB 外置解码器输出格式", spWireFmt)
+        addRow(bridgeCard, "外置解码器输出格式", spWireFmt)
 
-        val dacBtnRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(0, dp(10), 0, dp(8))
-        }
         btnScanDac = Button(this).apply {
-            text = "扫描/探测 DAC"
+            text = "扫描 / 探测外置 DAC 能力"
             setTextColor(Color.parseColor("#D47397"))
             background = cardBg("#FFF5F9", "#E88CAE", 24)
             setOnClickListener { onScanOrAuthorizeDac() }
         }
+        bridgeCard.addView(btnScanDac, LinearLayout.LayoutParams(-1, dp(42)).apply {
+            topMargin = dp(8); bottomMargin = dp(12)
+        })
+
+        // Sub-section A: Zero-SRC Bit-Perfect Local FLAC/WAV Direct Player
+        bridgeCard.addView(TextView(this).apply {
+            text = "① 零 SRC 母带直通播放（100% 绕过 Android 系统重采样）"
+            textSize = 13.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#3D2B35"))
+        })
+        bridgeCard.addView(TextView(this).apply {
+            text = "原生 C++ mmap 直解 16/24/32-bit FLAC 与 WAV，完全不经过 AudioFlinger 与 MediaCodec，原始采样率直进 All To DSD → Native DSD。"
+            textSize = 11.5f
+            setTextColor(Color.parseColor("#7A5E6C"))
+            setPadding(0, dp(2), 0, dp(6))
+        })
+        tvDirectFile = TextView(this).apply {
+            text = "未选择直通母带（支持原生无损 FLAC / WAV）"
+            textSize = 12.5f
+            setTextColor(Color.parseColor("#4D3944"))
+            setPadding(0, 0, 0, dp(6))
+        }
+        bridgeCard.addView(tvDirectFile)
+
+        val directRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        btnPickDirect = Button(this).apply {
+            text = "选无损曲目"
+            setTextColor(Color.WHITE)
+            background = pillBtnBg("#E88CAE")
+            setOnClickListener { pickDirectLauncher.launch(arrayOf("audio/*", "*/*")) }
+        }
+        btnDirectPlay = Button(this).apply {
+            text = "零 SRC 直通播放"
+            isEnabled = false
+            setTextColor(Color.WHITE)
+            background = pillBtnBg("#D47397")
+            setOnClickListener { onDirectPlayClicked() }
+        }
+        btnDirectPause = Button(this).apply {
+            text = "暂停"
+            visibility = View.GONE
+            setTextColor(Color.parseColor("#D47397"))
+            background = cardBg("#FFF5F9", "#E88CAE", 24)
+            setOnClickListener {
+                startService(Intent(this@MainActivity, AudioBridgeService::class.java).setAction(AudioBridgeService.ACTION_TOGGLE_PAUSE))
+            }
+        }
+        directRow.addView(btnPickDirect, LinearLayout.LayoutParams(0, dp(42), 1.0f).apply { rightMargin = dp(6) })
+        directRow.addView(btnDirectPlay, LinearLayout.LayoutParams(0, dp(42), 1.3f))
+        directRow.addView(btnDirectPause, LinearLayout.LayoutParams(0, dp(42), 0.7f).apply { leftMargin = dp(6) })
+        bridgeCard.addView(directRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(14) })
+
+        // Sub-section B: Global System App Audio Capture
+        bridgeCard.addView(TextView(this).apply {
+            text = "② 全局接管其他音乐 App 输出"
+            textSize = 13.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#3D2B35"))
+        })
+        bridgeCard.addView(TextView(this).apply {
+            text = "捕获网易云/QQ音乐/B站等应用的 32-bit 浮点流实时转 Native DSD（免 Root 受系统混音策略约束，可优先尝试高解析捕获率减少 SRC）。"
+            textSize = 11.5f
+            setTextColor(Color.parseColor("#7A5E6C"))
+            setPadding(0, dp(2), 0, dp(4))
+        })
+
+        spCaptureRate = Spinner(this).apply {
+            adapter = ArrayAdapter(
+                this@MainActivity, android.R.layout.simple_spinner_dropdown_item,
+                listOf(
+                    "自动匹配设备原生采样率（推荐）",
+                    "44.1 kHz (CD 原生族)",
+                    "48.0 kHz (系统默认)",
+                    "96.0 kHz (高解析尝试)",
+                    "192.0 kHz (超高解析尝试)"
+                )
+            )
+        }
+        addRow(bridgeCard, "全局接管捕获采样率", spCaptureRate)
+
         btnToggleBridge = Button(this).apply {
-            text = "启动实时 Native DSD 接管"
+            text = "启动全局应用音频接管"
             setTextColor(Color.WHITE)
             background = pillBtnBg("#D47397")
             setOnClickListener { onToggleBridgeClicked() }
         }
-        dacBtnRow.addView(btnScanDac, LinearLayout.LayoutParams(0, dp(44), 0.9f).apply { rightMargin = dp(8) })
-        dacBtnRow.addView(btnToggleBridge, LinearLayout.LayoutParams(0, dp(44), 1.4f))
-        bridgeCard.addView(dacBtnRow)
+        bridgeCard.addView(btnToggleBridge, LinearLayout.LayoutParams(-1, dp(44)).apply {
+            topMargin = dp(8); bottomMargin = dp(10)
+        })
 
         tvBridgeStats = TextView(this).apply {
-            text = "提示：请插入支持 UAC2 Native DSD 的 USB 解码器，点击「扫描/探测 DAC」授权后即可启动接管。"
+            text = "提示：请先插入 USB-C 外置解码器并点击「扫描 / 探测外置 DAC 能力」授权。"
             textSize = 12f
             setTextColor(Color.parseColor("#6B5560"))
         }
         bridgeCard.addView(tvBridgeStats)
         root.addView(bridgeCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(14) })
 
-        // Mode 2 Card: Offline File -> DSF
+        // Card 3: Offline File -> DSF
         val fileCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = cardBg()
@@ -390,9 +481,7 @@ class MainActivity : AppCompatActivity() {
             text = "选择本地音频文件"
             setTextColor(Color.WHITE)
             background = pillBtnBg("#E88CAE")
-            setOnClickListener {
-                pickAudioLauncher.launch(arrayOf("audio/*", "*/*"))
-            }
+            setOnClickListener { pickAudioLauncher.launch(arrayOf("audio/*", "*/*")) }
         }
         btnConvert = Button(this).apply {
             text = "开始离线转换"
@@ -470,8 +559,42 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun onDirectPlayClicked() {
+        if (AudioBridgeService.isRunning.get() && AudioBridgeService.isDirectMode.get()) {
+            startService(Intent(this, AudioBridgeService::class.java).setAction(AudioBridgeService.ACTION_STOP))
+            updateBridgeUiState()
+            return
+        }
+        val uri = directUri ?: run {
+            tvBridgeStats.text = "请先点击「选无损曲目」选择一个 FLAC 或 WAV 文件。"
+            return
+        }
+        refreshUsbDac(probe = false)
+        val dev = detectedDac
+        if (dev == null) {
+            tvBridgeStats.text = "请先插入外置 USB 解码器（小尾巴 / 便携耳放）。"
+            return
+        }
+        if (!UsbDacManager.hasPermission(this, dev)) {
+            tvBridgeStats.text = "请先允许访问外置 USB 解码器，授权后再次点击「零 SRC 直通播放」。"
+            UsbDacManager.requestPermission(this, dev)
+            return
+        }
+        val svcIntent = Intent(this, AudioBridgeService::class.java).apply {
+            action = AudioBridgeService.ACTION_START_DIRECT
+            putExtra(AudioBridgeService.EXTRA_FILE_URI, uri.toString())
+            putExtra(AudioBridgeService.EXTRA_DSD_MULT, rateValues[spRate.selectedItemPosition])
+            putExtra(AudioBridgeService.EXTRA_JM21_MODE, spMode.selectedItemPosition)
+            putExtra(AudioBridgeService.EXTRA_USE_JM21, spEngine.selectedItemPosition == 0)
+            putExtra(AudioBridgeService.EXTRA_WIRE_FMT, spWireFmt.selectedItemPosition)
+        }
+        ContextCompat.startForegroundService(this, svcIntent)
+        tvBridgeStats.text = "正在启动零 SRC 母带直通 Native DSD…"
+        uiHandler.postDelayed({ updateBridgeUiState() }, 500)
+    }
+
     private fun onToggleBridgeClicked() {
-        if (AudioBridgeService.isRunning.get()) {
+        if (AudioBridgeService.isRunning.get() && !AudioBridgeService.isDirectMode.get()) {
             startService(Intent(this, AudioBridgeService::class.java).setAction(AudioBridgeService.ACTION_STOP))
             updateBridgeUiState()
             return
@@ -518,6 +641,7 @@ class MainActivity : AppCompatActivity() {
             putExtra(AudioBridgeService.EXTRA_JM21_MODE, spMode.selectedItemPosition)
             putExtra(AudioBridgeService.EXTRA_USE_JM21, spEngine.selectedItemPosition == 0)
             putExtra(AudioBridgeService.EXTRA_WIRE_FMT, spWireFmt.selectedItemPosition)
+            putExtra(AudioBridgeService.EXTRA_CAPTURE_RATE, captureRates[spCaptureRate.selectedItemPosition])
         }
         ContextCompat.startForegroundService(this, svcIntent)
         tvBridgeStats.text = "正在接管系统音频并开启外置解码器 Native DSD 直出…"
@@ -525,20 +649,30 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun updateBridgeUiState() {
-        val active = AudioBridgeService.isRunning.get()
-        btnToggleBridge.text = if (active) "停止实时 Native DSD 接管" else "启动实时 Native DSD 接管"
-        btnToggleBridge.background = pillBtnBg(if (active) "#8A5E72" else "#D47397")
-        if (active) {
-            tvBridgeStats.text = "✦ 实时接管运行中\n${NativeAudioBridge.nativeGetStats()}"
-        } else if (AudioBridgeService.lastStatus != "未启动实时音频接管") {
+        val running = AudioBridgeService.isRunning.get()
+        val direct = AudioBridgeService.isDirectMode.get()
+
+        btnDirectPlay.text = if (running && direct) "停止直通" else "零 SRC 直通播放"
+        btnDirectPlay.background = pillBtnBg(if (running && direct) "#8A5E72" else "#D47397")
+        btnDirectPlay.isEnabled = (directUri != null) || (running && direct)
+        btnDirectPause.visibility = if (running && direct) View.VISIBLE else View.GONE
+
+        btnToggleBridge.text = if (running && !direct) "停止全局音频接管" else "启动全局应用音频接管"
+        btnToggleBridge.background = pillBtnBg(if (running && !direct) "#8A5E72" else "#D47397")
+
+        if (running) {
+            tvBridgeStats.text = if (direct) {
+                NativeAudioBridge.nativeGetDirectStats()
+            } else {
+                "✦ 全局实时接管运行中\n${NativeAudioBridge.nativeGetStats()}"
+            }
+        } else if (AudioBridgeService.lastStatus != "未启动实时音频输出") {
             tvBridgeStats.text = AudioBridgeService.lastStatus
         }
     }
 
     private fun startConversion() {
-        val uri = selectedUri
-        val file = selectedFile
-        if (uri == null && file == null) return
+        val uri = selectedUri ?: return
 
         btnConvert.text = "取消转换"
         btnShare.visibility = View.GONE
@@ -565,7 +699,7 @@ class MainActivity : AppCompatActivity() {
                     DspCore.convertStreaming(
                         context = this@MainActivity,
                         uri = uri,
-                        file = file,
+                        file = null,
                         displayName = selectedName,
                         outFile = outFile,
                         opt = opt
@@ -599,7 +733,7 @@ class MainActivity : AppCompatActivity() {
                 tvStatus.text = "转换失败：${t.javaClass.simpleName}: ${t.message}"
             } finally {
                 btnConvert.text = "开始离线转换"
-                btnConvert.isEnabled = (selectedUri != null || selectedFile != null)
+                btnConvert.isEnabled = (selectedUri != null)
             }
         }
     }

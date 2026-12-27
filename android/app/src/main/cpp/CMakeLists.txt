@@ -7,6 +7,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 add_library(alltodsd_native SHARED
     realtime_dsp.cpp
     uac2_usb_dsd.cpp
+    direct_player.cpp
     native_bridge.cpp
 )
 

@@ -7,6 +7,7 @@
 
 #include "realtime_dsp.h"
 #include "uac2_usb_dsd.h"
+#include "direct_player.h"
 
 namespace {
 
@@ -21,6 +22,7 @@ struct NativeSession {
 
 std::mutex gSessionMu;
 std::unique_ptr<NativeSession> gSession;
+std::unique_ptr<DirectUsbPlayer> gDirectPlayer;
 
 } // namespace
 
@@ -121,6 +123,71 @@ Java_com_miraling_alltodsd_NativeAudioBridge_nativeStopRealtime(JNIEnv*, jobject
     if (gSession) {
         gSession->usbOut.stop();
         gSession.reset();
+    }
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_miraling_alltodsd_NativeAudioBridge_nativeStartDirectPlay(
+    JNIEnv* env, jobject,
+    jint fileFd, jint usbFd, jbyteArray rawDescriptors,
+    jint dsdMult, jint jm21Mode, jboolean useJm21, jint wireFmt)
+{
+    std::lock_guard<std::mutex> lk(gSessionMu);
+    if (gSession) { gSession->usbOut.stop(); gSession.reset(); }
+    if (gDirectPlayer) { gDirectPlayer->stop(); gDirectPlayer.reset(); }
+
+    if (!rawDescriptors || usbFd < 0 || fileFd < 0) {
+        return env->NewStringUTF("ERROR: 请先选择无损音频并授权外置 USB 解码器");
+    }
+
+    jsize len = env->GetArrayLength(rawDescriptors);
+    jbyte* ptr = env->GetByteArrayElements(rawDescriptors, nullptr);
+    UsbDsdWireFormat fmt = UsbDsdWireFormat::NativeU32BE;
+    if (wireFmt == 1) fmt = UsbDsdWireFormat::NativeU32LE;
+    else if (wireFmt == 2) fmt = UsbDsdWireFormat::DoP_v11;
+
+    auto player = std::make_unique<DirectUsbPlayer>();
+    std::string err;
+    bool ok = player->start(fileFd, usbFd, reinterpret_cast<const uint8_t*>(ptr), (size_t)len,
+                            dsdMult, jm21Mode, useJm21 != JNI_FALSE, fmt, &err);
+    env->ReleaseByteArrayElements(rawDescriptors, ptr, JNI_ABORT);
+
+    if (!ok) {
+        return env->NewStringUTF(("ERROR: " + err).c_str());
+    }
+    std::string st = player->statsText();
+    gDirectPlayer = std::move(player);
+    return env->NewStringUTF(st.c_str());
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_miraling_alltodsd_NativeAudioBridge_nativeToggleDirectPause(JNIEnv*, jobject) {
+    std::lock_guard<std::mutex> lk(gSessionMu);
+    if (!gDirectPlayer || !gDirectPlayer->isRunning()) return JNI_FALSE;
+    bool next = !gDirectPlayer->isPaused();
+    gDirectPlayer->setPaused(next);
+    return next ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_miraling_alltodsd_NativeAudioBridge_nativeIsDirectRunning(JNIEnv*, jobject) {
+    std::lock_guard<std::mutex> lk(gSessionMu);
+    return (gDirectPlayer && gDirectPlayer->isRunning()) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_miraling_alltodsd_NativeAudioBridge_nativeGetDirectStats(JNIEnv* env, jobject) {
+    std::lock_guard<std::mutex> lk(gSessionMu);
+    if (!gDirectPlayer) return env->NewStringUTF("未启动零 SRC 直通播放");
+    return env->NewStringUTF(gDirectPlayer->statsText().c_str());
+}
+
+JNIEXPORT void JNICALL
+Java_com_miraling_alltodsd_NativeAudioBridge_nativeStopDirectPlay(JNIEnv*, jobject) {
+    std::lock_guard<std::mutex> lk(gSessionMu);
+    if (gDirectPlayer) {
+        gDirectPlayer->stop();
+        gDirectPlayer.reset();
     }
 }
 
