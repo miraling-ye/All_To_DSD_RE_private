@@ -25,6 +25,9 @@ public:
     void setPaused(bool p) { paused_.store(p); }
     bool isPaused() const { return paused_.load(); }
     bool isRunning() const { return running_.load(); }
+    int srcRate() const { return srcRate_; }
+    int srcBits() const { return srcBits_; }
+    std::string srcCodec() const { return srcCodec_; }
     void stop();
 
     std::string statsText() const;

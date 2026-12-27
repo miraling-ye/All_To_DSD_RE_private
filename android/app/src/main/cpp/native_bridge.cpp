@@ -182,6 +182,19 @@ Java_com_miraling_alltodsd_NativeAudioBridge_nativeGetDirectStats(JNIEnv* env, j
     return env->NewStringUTF(gDirectPlayer->statsText().c_str());
 }
 
+JNIEXPORT jintArray JNICALL
+Java_com_miraling_alltodsd_NativeAudioBridge_nativeGetDirectFormat(JNIEnv* env, jobject) {
+    std::lock_guard<std::mutex> lk(gSessionMu);
+    jint vals[2] = { 0, 0 };
+    if (gDirectPlayer) {
+        vals[0] = gDirectPlayer->srcRate();
+        vals[1] = gDirectPlayer->srcBits();
+    }
+    jintArray arr = env->NewIntArray(2);
+    env->SetIntArrayRegion(arr, 0, 2, vals);
+    return arr;
+}
+
 JNIEXPORT void JNICALL
 Java_com_miraling_alltodsd_NativeAudioBridge_nativeStopDirectPlay(JNIEnv*, jobject) {
     std::lock_guard<std::mutex> lk(gSessionMu);

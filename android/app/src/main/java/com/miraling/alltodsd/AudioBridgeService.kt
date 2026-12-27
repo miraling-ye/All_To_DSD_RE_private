@@ -10,6 +10,11 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Typeface
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioManager
@@ -23,17 +28,14 @@ import android.os.IBinder
 import android.os.ParcelFileDescriptor
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import androidx.core.graphics.drawable.IconCompat
+import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 
 /**
- * Foreground service powering two real-time Native USB DSD modes:
- * 1. Direct Zero-SRC Playback (ACTION_START_DIRECT):
- *    Reads lossless FLAC/WAV via POSIX mmap directly in C++, completely bypassing
- *    Android AudioFlinger SRC & MediaCodec 16-bit truncation -> ARM64 All To DSD -> USB Native DSD.
- * 2. Global App Audio Capture (ACTION_START):
- *    Captures other apps' playback via MediaProjection + AudioPlaybackCaptureConfiguration
- *    using 32-bit float PCM at the highest/native sample rate accepted by the device.
+ * Foreground service powering two real-time Native USB DSD modes, with live
+ * status bar badge rendering showing current sample rate & bit depth (e.g. "24b / 96k").
  */
 class AudioBridgeService : Service() {
 
@@ -54,11 +56,12 @@ class AudioBridgeService : Service() {
         const val EXTRA_JM21_MODE    = "jm21_mode"
         const val EXTRA_USE_JM21     = "use_jm21"
         const val EXTRA_WIRE_FMT     = "wire_fmt"
-        const val EXTRA_CAPTURE_RATE = "capture_rate" // 0 = auto-native, or 44100/48000/96000/192000
+        const val EXTRA_CAPTURE_RATE = "capture_rate"
 
         val isRunning = AtomicBoolean(false)
         val isDirectMode = AtomicBoolean(false)
         @Volatile var lastStatus: String = "未启动实时音频输出"
+        @Volatile var currentFormatBadge: String = ""
     }
 
     private var mediaProjection: MediaProjection? = null
@@ -83,7 +86,14 @@ class AudioBridgeService : Service() {
                 return START_NOT_STICKY
             }
             ACTION_START_DIRECT -> {
-                startForegroundCompat("正在启动零 SRC 母带直通 Native DSD…", forProjection = false)
+                startForegroundCompat(
+                    title = "星泠的魔法铺 · 零 SRC 母带直通",
+                    text = "正在解析原始采样率与位深…",
+                    forProjection = false,
+                    sampleRateHz = 0,
+                    bitDepth = 0,
+                    isFloat = false
+                )
                 val uriStr = intent.getStringExtra(EXTRA_FILE_URI)
                 val dsdMult = intent.getIntExtra(EXTRA_DSD_MULT, 256)
                 val jm21Mode = intent.getIntExtra(EXTRA_JM21_MODE, 0)
@@ -97,7 +107,14 @@ class AudioBridgeService : Service() {
                 startDirectPlayback(Uri.parse(uriStr), dsdMult, jm21Mode, useJm21, wireFmt)
             }
             ACTION_START -> {
-                startForegroundCompat("正在初始化实时 All To DSD 音频接管…", forProjection = true)
+                startForegroundCompat(
+                    title = "星泠的魔法铺 · 全局实时 DSD 接管",
+                    text = "正在初始化系统音频捕获…",
+                    forProjection = true,
+                    sampleRateHz = 0,
+                    bitDepth = 0,
+                    isFloat = true
+                )
                 val code = intent.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED)
                 val data = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     intent.getParcelableExtra(EXTRA_RESULT_DATA, Intent::class.java)
@@ -127,11 +144,81 @@ class AudioBridgeService : Service() {
         return START_NOT_STICKY
     }
 
-    private fun startForegroundCompat(text: String, forProjection: Boolean) {
+    /**
+     * Renders a crisp monochrome two-line status bar icon displaying bit depth (top)
+     * and sample rate in kHz (bottom), e.g.:
+     *   24b       32f       16b
+     *   96k       48k       44k
+     */
+    private fun createRateBitStatusIcon(sampleRateHz: Int, bitDepth: Int, isFloat: Boolean): IconCompat {
+        val size = 96
+        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+
+        val topText = when {
+            bitDepth <= 0 -> "DSD"
+            isFloat -> "${bitDepth}f"
+            else -> "${bitDepth}b"
+        }
+        val khz = sampleRateHz / 1000.0
+        val botText = when {
+            sampleRateHz <= 0 -> "HQ"
+            sampleRateHz % 1000 == 0 -> "${sampleRateHz / 1000}k"
+            sampleRateHz == 44100 -> "44k"
+            sampleRateHz == 88200 -> "88k"
+            sampleRateHz == 176400 -> "176"
+            sampleRateHz == 352800 -> "352"
+            else -> String.format(Locale.US, "%.0fk", khz)
+        }
+
+        val paintTop = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            textSize = 40f
+        }
+        val paintBot = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            textSize = if (botText.length >= 4) 36f else 42f
+        }
+
+        canvas.drawText(topText, size / 2f, 40f, paintTop)
+        canvas.drawText(botText, size / 2f, 86f, paintBot)
+        return IconCompat.createWithBitmap(bmp)
+    }
+
+    private fun formatRateKhz(rateHz: Int): String {
+        return if (rateHz % 1000 == 0) {
+            "${rateHz / 1000} kHz"
+        } else {
+            String.format(Locale.US, "%.1f kHz", rateHz / 1000.0)
+        }
+    }
+
+    private fun formatDsdMhz(dsdMult: Int): String {
+        return when (dsdMult) {
+            64 -> "2.8 MHz"
+            128 -> "5.6 MHz"
+            256 -> "11.2 MHz"
+            512 -> "22.5 MHz"
+            else -> "${dsdMult}x"
+        }
+    }
+
+    private fun startForegroundCompat(
+        title: String,
+        text: String,
+        forProjection: Boolean,
+        sampleRateHz: Int,
+        bitDepth: Int,
+        isFloat: Boolean
+    ) {
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (nm.getNotificationChannel(CHANNEL_ID) == null) {
             nm.createNotificationChannel(
-                NotificationChannel(CHANNEL_ID, "实时 DSD 音频输出", NotificationManager.IMPORTANCE_LOW)
+                NotificationChannel(CHANNEL_ID, "实时 DSD 音频与采样率状态栏", NotificationManager.IMPORTANCE_LOW)
             )
         }
         val stopIntent = Intent(this, AudioBridgeService::class.java).setAction(ACTION_STOP)
@@ -144,11 +231,19 @@ class AudioBridgeService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle(if (forProjection) "星泠的魔法铺 · 全局实时 DSD 接管" else "星泠的魔法铺 · 零 SRC 母带直通 DSD")
+            .setContentTitle(title)
             .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setOngoing(true)
+            .setOnlyAlertOnce(true)
             .setContentIntent(openPi)
+
+        if (sampleRateHz > 0 && bitDepth > 0) {
+            builder.setSmallIcon(createRateBitStatusIcon(sampleRateHz, bitDepth, isFloat))
+        } else {
+            builder.setSmallIcon(R.mipmap.ic_launcher)
+        }
+
         if (!forProjection) {
             val pausePi = PendingIntent.getService(
                 this, 2, Intent(this, AudioBridgeService::class.java).setAction(ACTION_TOGGLE_PAUSE),
@@ -215,13 +310,25 @@ class AudioBridgeService : Service() {
                 return
             }
 
+            val fmt = NativeAudioBridge.nativeGetDirectFormat()
+            val srcRate = if (fmt.size >= 2 && fmt[0] > 0) fmt[0] else 44100
+            val srcBits = if (fmt.size >= 2 && fmt[1] > 0) fmt[1] else 16
+            val badgeTitle = "${srcBits}-bit / ${formatRateKhz(srcRate)} → 1-bit DSD${dsdMult} (${formatDsdMhz(dsdMult)})"
+            currentFormatBadge = badgeTitle
+
             isDirectMode.set(true)
             isRunning.set(true)
             lastStatus = res
-            startForegroundCompat("零 SRC 直通播放中 · DSD$dsdMult", forProjection = false)
-            Log.i(TAG, "Direct zero-SRC playback started: $res")
+            startForegroundCompat(
+                title = badgeTitle,
+                text = "零 SRC 母带直通 · ${UsbDacManager.deviceLabel(dac)}\n$res",
+                forProjection = false,
+                sampleRateHz = srcRate,
+                bitDepth = srcBits,
+                isFloat = false
+            )
+            Log.i(TAG, "Direct zero-SRC playback started: $badgeTitle")
 
-            // Watcher thread to auto-stop service cleanly when track finishes
             workerThread = thread(start = true, name = "AllToDSD-DirectWatch") {
                 try {
                     while (isRunning.get() && NativeAudioBridge.nativeIsDirectRunning()) {
@@ -282,8 +389,6 @@ class AudioBridgeService : Service() {
                 .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
                 .build()
 
-            // Probe device's native output sample rate and try requested hi-res/native rate first
-            // to minimize Android AudioFlinger resampling.
             val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
             val nativeSysRate = am.getProperty(AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE)?.toIntOrNull() ?: 48000
             val candidateRates = linkedSetOf<Int>().apply {
@@ -341,12 +446,21 @@ class AudioBridgeService : Service() {
                 return
             }
 
+            val badgeTitle = "32-bit float / ${formatRateKhz(chosenRate)} → 1-bit DSD${dsdMult} (${formatDsdMhz(dsdMult)})"
+            currentFormatBadge = badgeTitle
+
             isDirectMode.set(false)
             isRunning.set(true)
-            val rateNote = "捕获 ${chosenRate} Hz (32-bit float) → $startRes"
-            lastStatus = "运行中：$rateNote"
-            startForegroundCompat(rateNote, forProjection = true)
-            Log.i(TAG, "Realtime DSD bridge started: $rateNote")
+            lastStatus = "运行中：$badgeTitle\n$startRes"
+            startForegroundCompat(
+                title = badgeTitle,
+                text = "全局实时接管 · ${UsbDacManager.deviceLabel(dac)}\n$startRes",
+                forProjection = true,
+                sampleRateHz = chosenRate,
+                bitDepth = 32,
+                isFloat = true
+            )
+            Log.i(TAG, "Realtime DSD bridge started: $badgeTitle")
 
             workerThread = thread(start = true, name = "AllToDSD-Pump", priority = Thread.MAX_PRIORITY) {
                 val framesPerChunk = 512
@@ -379,6 +493,7 @@ class AudioBridgeService : Service() {
     private fun stopAll() {
         isRunning.set(false)
         isDirectMode.set(false)
+        currentFormatBadge = ""
         try { audioRecord?.stop() } catch (_: Exception) {}
         try { NativeAudioBridge.nativeStopDirectPlay() } catch (_: Exception) {}
         try { NativeAudioBridge.nativeStopRealtime() } catch (_: Exception) {}

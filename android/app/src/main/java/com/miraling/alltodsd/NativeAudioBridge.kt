@@ -46,5 +46,8 @@ object NativeAudioBridge {
 
     external fun nativeGetDirectStats(): String
 
+    // Returns [sampleRateHz, bitDepth] of active direct lossless stream
+    external fun nativeGetDirectFormat(): IntArray
+
     external fun nativeStopDirectPlay()
 }

@@ -559,13 +559,19 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private val requestNotifPermLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) {
+        launchDirectService()
+    }
+
     private fun onDirectPlayClicked() {
         if (AudioBridgeService.isRunning.get() && AudioBridgeService.isDirectMode.get()) {
             startService(Intent(this, AudioBridgeService::class.java).setAction(AudioBridgeService.ACTION_STOP))
             updateBridgeUiState()
             return
         }
-        val uri = directUri ?: run {
+        if (directUri == null) {
             tvBridgeStats.text = "请先点击「选无损曲目」选择一个 FLAC 或 WAV 文件。"
             return
         }
@@ -580,6 +586,17 @@ class MainActivity : AppCompatActivity() {
             UsbDacManager.requestPermission(this, dev)
             return
         }
+        // Ensure Android 13+ notification permission so status bar sample rate / bit depth badge is visible
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            requestNotifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            launchDirectService()
+        }
+    }
+
+    private fun launchDirectService() {
+        val uri = directUri ?: return
         val svcIntent = Intent(this, AudioBridgeService::class.java).apply {
             action = AudioBridgeService.ACTION_START_DIRECT
             putExtra(AudioBridgeService.EXTRA_FILE_URI, uri.toString())
@@ -661,10 +678,12 @@ class MainActivity : AppCompatActivity() {
         btnToggleBridge.background = pillBtnBg(if (running && !direct) "#8A5E72" else "#D47397")
 
         if (running) {
+            val badge = AudioBridgeService.currentFormatBadge
+            val header = if (badge.isNotEmpty()) "✦ 当前音频流：$badge\n" else ""
             tvBridgeStats.text = if (direct) {
-                NativeAudioBridge.nativeGetDirectStats()
+                header + NativeAudioBridge.nativeGetDirectStats()
             } else {
-                "✦ 全局实时接管运行中\n${NativeAudioBridge.nativeGetStats()}"
+                header + NativeAudioBridge.nativeGetStats()
             }
         } else if (AudioBridgeService.lastStatus != "未启动实时音频输出") {
             tvBridgeStats.text = AudioBridgeService.lastStatus
